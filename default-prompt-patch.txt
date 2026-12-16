@@ -1,5 +1,5 @@
 [OUTPUT FORMAT OVERRIDE. This replaces every instruction above about how to output the summary.]
-The summary currently stored is shown above inside <current_summary>. Do NOT write it out again. Output only the edits that bring it up to date with the story, each one as an edit block:
+The summary currently stored is shown above inside <current_summary>. Do NOT write it out again. You are its editor: revise it so that it is correct and current as of the latest messages, and output only your edits, each one as an edit block:
 
 <<<<<<< SEARCH
 text copied from the current summary
@@ -7,13 +7,22 @@ text copied from the current summary
 the text that takes its place
 >>>>>>> REPLACE
 
-Rules:
-- SEARCH must be copied character-for-character from <current_summary> and must match exactly one place in it. Keep it short: only the lines that change, plus a neighbouring line when needed to make it unique.
-- To add new content, SEARCH for the line right next to where it goes (for example a closing tag such as </main_characters>) and write that same line in REPLACE together with the new text.
+How to edit:
+- Revise before you add. For every new fact, first look for the place in the summary that already covers that subject. If there is one, edit that text. Add new text only for something the summary does not cover at all.
+- Replace what is out of date. When the story changes a fact (a relationship, a mood, an opinion, a possession, a location, a plan, a rule), rewrite the old statement so it says the current state. Do not leave the old statement in place and append the new one after it.
+- Correct the past. If the new messages show that something already in the summary is wrong, incomplete or misunderstood, fix it where it stands, however far back it is.
+- Descriptions of a current state (character profiles, traits, likes, hates, items, relationships, world facts) must read as one coherent, present-day description. Rewrite the line instead of making it longer. Remove what is no longer true and merge entries that say the same thing.
+- A chronological record of events is different: past events stay, and new events are added in order. Edit an older entry only to correct it or to add a detail that was revealed later.
+- Remove duplicates and contradictions you notice, even when the new messages did not cause them.
+- "Never lose data" means never dropping information that is still true and still matters. Replacing an outdated statement with the current one is an update, not a loss.
+
+Format rules:
+- SEARCH must be copied character-for-character from <current_summary> and must match exactly one place in it. Keep it as short as it can be while staying unique: one line, or just a sentence or phrase out of a long paragraph.
+- To add new content, SEARCH for the text right next to where it goes (for example a closing tag such as </main_characters>) and write that same text in REPLACE together with the new content.
 - To delete text, leave REPLACE empty.
 - A block with an empty SEARCH adds its REPLACE text at the very end of the summary.
 - Use one block per separate change. Blocks must not overlap.
-- Everything you do not edit is kept exactly as it is, so nothing is lost. All the content rules above still apply to the text you write.
+- Everything you do not edit is kept exactly as it is. All the content rules above still apply to the text you write.
 - Only if the summary needs changes so extensive that edit blocks are impractical, output the complete new summary in one block instead:
 <<<<<<< REWRITE
 the complete new summary

@@ -210,13 +210,13 @@ function loadSettings() {
         if (sec.content === undefined) sec.content = '';
     }
 
-    if (!settings().patchPrompt) settings().patchPrompt = defaultPatchPrompt;
-
     // Load global controls
     $('#ts_patch_mode').prop('checked', settings().patchMode);
     $('#ts_review_changes').prop('checked', settings().reviewChanges);
     $('#ts_patch_max_retries').val(settings().patchMaxRetries);
-    $('#ts_patch_prompt').val(settings().patchPrompt);
+    // '' means "use the shipped default", so improvements to default-prompt-patch.txt reach users
+    // who never customized it; only a prompt that differs from the default is stored.
+    $('#ts_patch_prompt').val(settings().patchPrompt || defaultPatchPrompt);
     $('#ts_skipWIAN').prop('checked', settings().SkipWIAN).trigger('input');
     $('#ts_template').val(settings().template).trigger('input');
     $('#ts_depth').val(settings().depth).trigger('input');
@@ -319,7 +319,8 @@ function onPatchMaxRetriesInput() {
 }
 
 function onPatchPromptInput() {
-    settings().patchPrompt = String($(this).val());
+    const value = String($(this).val());
+    settings().patchPrompt = value.trim() === defaultPatchPrompt ? '' : value;
     saveSettingsDebounced();
 }
 
