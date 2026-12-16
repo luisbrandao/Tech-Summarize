@@ -27,6 +27,8 @@ import { macros, MacroCategory } from '../../../macros/macro-system.js';
 import { commonEnumProviders } from '../../../slash-commands/SlashCommandCommonEnumsProvider.js';
 import { removeReasoningFromString } from '../../../reasoning.js';
 import { MacrosParser } from '/scripts/macros.js';
+import { callGenericPopup, POPUP_TYPE, POPUP_RESULT } from '../../../popup.js';
+import { parseEdits, locateEdits, applyEdits, describeFailures, renderDiffHtml, editPreview } from './patch.js';
 
 const MODULE_NAME = 'tech_summarize';
 const SETTINGS_KEY = 'tech_summarize';
@@ -36,8 +38,6 @@ const SETTINGS_KEY = 'tech_summarize';
 const extensionName = new URL('.', import.meta.url).pathname
     .replace(/^\/scripts\/extensions\//, '')
     .replace(/\/$/, '');
-
-let inApiCall = false;
 
 /** Shorthand accessor for this extension's settings. */
 function settings() {
@@ -79,28 +79,28 @@ const defaultSectionPrompts = {
     lore: '',
 };
 
+// Default patch-mode instruction (edit-block format), loaded from default-prompt-patch.txt.
+let defaultPatchPrompt = '';
+
 /**
- * Load default section prompts from text files next to this script.
+ * Load default prompts from text files next to this script.
  * Uses extensionBaseUrl so paths survive if the plugin is moved/renamed.
  */
 async function loadDefaultPrompts() {
-    const files = {
-        characters: 'default-prompt-characters.txt',
-        body: 'default-prompt-body.txt',
-        lore: 'default-prompt-lore.txt',
-    };
-    for (const [section, filename] of Object.entries(files)) {
+    const fetchPrompt = async (filename) => {
         try {
             const response = await fetch(new URL(filename, extensionBaseUrl));
-            if (response.ok) {
-                defaultSectionPrompts[section] = (await response.text()).trim();
-            } else {
-                console.warn(`Failed to load default prompt for ${section}: ${response.status}`);
-            }
+            if (response.ok) return (await response.text()).trim();
+            console.warn(`Failed to load default prompt ${filename}: ${response.status}`);
         } catch (error) {
-            console.warn(`Error loading default prompt for ${section}:`, error);
+            console.warn(`Error loading default prompt ${filename}:`, error);
         }
+        return '';
+    };
+    for (const section of summarySections) {
+        defaultSectionPrompts[section] = await fetchPrompt(`default-prompt-${section}.txt`);
     }
+    defaultPatchPrompt = await fetchPrompt('default-prompt-patch.txt');
 }
 
 const defaultSectionLabels = {
@@ -136,6 +136,14 @@ const defaultSettings = {
     // [Connection profile builder] Context budget (tokens) for composing the summary prompt.
     // 0 = auto: use the profile/preset's own context size (falling back to the app's max context).
     connectionContextSize: 0,
+    // Patch mode: the model sends edit blocks against the stored summary instead of rewriting it.
+    patchMode: false,
+    // Show a diff of the proposed summary and wait for approval before storing it.
+    reviewChanges: false,
+    // [Patch mode] Extra turns spent asking the model to fix edits that could not be applied.
+    patchMaxRetries: 2,
+    // [Patch mode] Edit-format instruction appended to the section prompt (default loaded from file).
+    patchPrompt: '',
     // Per-section settings (prompts populated after loadDefaultPrompts)
     sections: {
         characters: { prompt: '', content: '' },
@@ -202,7 +210,13 @@ function loadSettings() {
         if (sec.content === undefined) sec.content = '';
     }
 
+    if (!settings().patchPrompt) settings().patchPrompt = defaultPatchPrompt;
+
     // Load global controls
+    $('#ts_patch_mode').prop('checked', settings().patchMode);
+    $('#ts_review_changes').prop('checked', settings().reviewChanges);
+    $('#ts_patch_max_retries').val(settings().patchMaxRetries);
+    $('#ts_patch_prompt').val(settings().patchPrompt);
     $('#ts_skipWIAN').prop('checked', settings().SkipWIAN).trigger('input');
     $('#ts_template').val(settings().template).trigger('input');
     $('#ts_depth').val(settings().depth).trigger('input');
@@ -286,6 +300,26 @@ function onMaxMessagesPerRequestInput() {
     const value = $(this).val();
     settings().maxMessagesPerRequest = Number(value);
     $('#ts_max_messages_per_request_value').text(settings().maxMessagesPerRequest);
+    saveSettingsDebounced();
+}
+
+function onPatchModeInput() {
+    settings().patchMode = Boolean($(this).prop('checked'));
+    saveSettingsDebounced();
+}
+
+function onReviewChangesInput() {
+    settings().reviewChanges = Boolean($(this).prop('checked'));
+    saveSettingsDebounced();
+}
+
+function onPatchMaxRetriesInput() {
+    settings().patchMaxRetries = Math.max(0, Math.min(5, Math.floor(Number($(this).val()) || 0)));
+    saveSettingsDebounced();
+}
+
+function onPatchPromptInput() {
+    settings().patchPrompt = String($(this).val());
     saveSettingsDebounced();
 }
 
@@ -385,7 +419,8 @@ function onResetPromptsClick() {
         $(`#ts_section_prompt_${section}`).val(defaultSectionPrompts[section]).trigger('input');
     }
     $('#ts_template').val(defaultTemplate).trigger('input');
-    toastr.success('Section prompts and injection template restored to defaults.', 'Tech-Summarize');
+    $('#ts_patch_prompt').val(defaultPatchPrompt).trigger('input');
+    toastr.success('Section prompts, patch instruction and injection template restored to defaults.', 'Tech-Summarize');
 }
 
 // --- Chat memory storage ---
@@ -677,8 +712,10 @@ async function forceSummarizeSection(section, quiet) {
         toastr.clear(toast);
     }
 
+    // null = summarizeSectionMain already told the user why nothing was stored (no messages,
+    // discarded review, failed patch); only an unexplained empty result gets the generic warning.
     if (!value) {
-        toastr.warning(`Failed to summarize ${label}`);
+        if (value !== null) toastr.warning(`Failed to summarize ${label}`);
         return '';
     }
 
@@ -697,11 +734,14 @@ async function forceSummarizeChat(quiet) {
     // Sticky toast (timeOut: 0): clear it in finally so a thrown summarization can't leave it stuck.
     const toast = quiet ? jQuery() : toastr.info('Summarizing all sections...', 'Please wait', { timeOut: 0, extendedTimeOut: 0 });
     const results = [];
+    // True once a section ended without a result but with its own explanation (see forceSummarizeSection).
+    let explained = false;
 
     try {
         for (const section of summarySections) {
             const value = await summarizeSectionMain(context, section, true, skipWIAN);
             if (value) results.push(value);
+            else if (value === null) explained = true;
             if (isContextChanged(context)) break;
         }
     } catch (error) {
@@ -713,120 +753,346 @@ async function forceSummarizeChat(quiet) {
     }
 
     if (results.length === 0) {
-        toastr.warning('Failed to summarize chat');
+        if (!explained) toastr.warning('Failed to summarize chat');
         return '';
     }
 
     return results.join('\n\n');
 }
 
+const isProfileBuilder = () => [prompt_builders.CONNECTION_PROFILE, prompt_builders.CONNECTION_PROFILE_CLASSIC]
+    .includes(settings().prompt_builder);
+
 /**
- * Summarize a single section using the main API.
+ * Patch-mode instruction: the section prompt, then the stored summary verbatim, then the edit-format
+ * rules. The summary is embedded here (rather than left to each builder's own "previous summary"
+ * slot) so the model copies its SEARCH text from the exact string the edits are applied to, whatever
+ * the builder — Classic otherwise only shows it through the injection template, if at all.
+ */
+function composePatchInstruction(sectionPrompt, patchPrompt, currentSummary) {
+    return `${sectionPrompt}\n\n<current_summary>\n${currentSummary}\n</current_summary>\n\n${patchPrompt}`;
+}
+
+/**
+ * Builds the request for the selected prompt builder without sending it.
+ *
+ * Every builder is reduced to the same shape so the patch flow can run extra turns on top of it:
+ * `send(turns)` issues the request with `turns` ({role, content}[]: the model's earlier reply plus
+ * our feedback) appended to the conversation, and `index` is the anchor message the result is
+ * stored on (null = the second-to-last message, as Classic always did).
+ *
+ * @param {object} context SillyTavern context snapshot
+ * @param {string} section Section name
+ * @param {string} instruction Final summarize instruction (section prompt, plus patch rules in patch mode)
+ * @param {boolean} skipWIAN Skip World Info / Author's Note (Classic builder)
+ * @param {boolean} includePrevious Let the builder add the previous summary itself (false in patch
+ *   mode, where the instruction already carries it)
+ * @returns {Promise<{index: number|null, lock: boolean, send: (turns: object[]) => Promise<string>}|null>}
+ *   null when there are no messages to summarize
+ */
+async function prepareSummaryJob(context, section, instruction, skipWIAN, includePrevious) {
+    const builder = settings().prompt_builder;
+    const responseLength = settings().overrideResponseLength;
+
+    if ([prompt_builders.RAW_BLOCKING, prompt_builders.RAW_NON_BLOCKING].includes(builder)) {
+        const { rawPrompt, lastUsedIndex } = await getRawSummaryPrompt(context, instruction, section, includePrevious);
+        if (lastUsedIndex === null || lastUsedIndex === -1) return null;
+        return {
+            index: lastUsedIndex,
+            lock: builder === prompt_builders.RAW_BLOCKING,
+            send: async (turns) => removeReasoningFromString(await generateRaw({
+                prompt: turns.length ? [{ role: 'user', content: rawPrompt }, ...turns] : rawPrompt,
+                systemPrompt: instruction,
+                responseLength,
+            })),
+        };
+    }
+
+    if (isProfileBuilder()) {
+        const ctx = getContext();
+        const conn = resolveSummaryConnection(ctx);
+        const wholeChat = builder === prompt_builders.CONNECTION_PROFILE_CLASSIC;
+        const { messages, lastUsedIndex } = await buildSummaryMessages(ctx, context, section, instruction, conn, wholeChat, includePrevious);
+        if (lastUsedIndex === null || lastUsedIndex === -1) return null;
+        return {
+            index: lastUsedIndex,
+            lock: false,
+            send: async (turns) => removeReasoningFromString(String(await sendSummaryRequest(ctx, conn, [...messages, ...turns]) || '')),
+        };
+    }
+
+    // Classic: core builds the whole prompt, so follow-up turns can't be real chat turns — fold them
+    // into the quiet prompt as a transcript instead.
+    return {
+        index: null,
+        lock: false,
+        send: async (turns) => {
+            const transcript = turns.map((turn) => (turn.role === 'assistant'
+                ? `[Your previous reply]\n${turn.content}`
+                : `[Feedback on that reply]\n${turn.content}`));
+            return await generateQuietPrompt({
+                quietPrompt: [instruction, ...transcript].join('\n\n'),
+                skipWIAN: skipWIAN,
+                responseLength,
+            });
+        },
+    };
+}
+
+/**
+ * Patch-mode conversation: parse the model's edit blocks, locate them in the stored summary and,
+ * while some cannot be applied, tell the model which ones and why and let it re-emit just those
+ * (up to `patchMaxRetries` extra turns). Edits that resolved in an earlier turn are kept.
+ *
+ * @param {{send: (turns: object[]) => Promise<string>}} job Prepared request
+ * @param {string} original Stored summary the edits target
+ * @param {string} firstResponse The model's first reply
+ * @param {string} label Section label, for progress toasts
+ * @returns {Promise<{edits: object[], failed: object[], errors: string[]}>} Resolved edits plus
+ *   whatever still could not be applied when the retries ran out
+ */
+async function negotiatePatch(job, original, firstResponse, label) {
+    const maxRetries = Math.max(0, Number(settings().patchMaxRetries) || 0);
+    const turns = [];
+    let accepted = [];
+    let failed = [];
+    let errors = [];
+    let response = firstResponse;
+
+    for (let attempt = 0; ; attempt++) {
+        const parsed = parseEdits(response);
+        const located = locateEdits(original, parsed.edits, accepted);
+        accepted = located.rewrite ? located.resolved : [...accepted, ...located.resolved];
+        failed = located.failed;
+        errors = parsed.errors;
+
+        // A reply with neither edit blocks nor NO_CHANGES ignored the format altogether.
+        const offFormat = !parsed.edits.length && !parsed.noChanges && !errors.length;
+        if (offFormat) errors = ['No edit blocks were found in the reply.'];
+        if (!failed.length && !errors.length) break;
+        if (attempt >= maxRetries) break;
+
+        console.log(`Tech-Summarize: ${failed.length + errors.length} edit problem(s) for ${label}, asking the model to fix them (retry ${attempt + 1}/${maxRetries})`);
+        turns.push(
+            { role: 'assistant', content: response },
+            { role: 'user', content: describeFailures(failed, offFormat ? [] : errors) },
+        );
+        response = await job.send(turns);
+        if (!response) break;
+    }
+
+    return { edits: accepted, failed, errors };
+}
+
+/**
+ * Summarize a single section with the selected prompt builder and store the result.
+ *
+ * Two optional stages sit between the model and storage:
+ *  - patch mode (`patchMode`): the model returns edit blocks against the stored summary instead of
+ *    rewriting it (see {@link negotiatePatch}). Needs an existing summary; the first summary of a
+ *    section is always a plain rewrite.
+ *  - review (`reviewChanges`): the proposed result is shown as a diff and stored only on approval.
+ *
+ * @returns {Promise<string|null|undefined>} The stored summary, or a falsy value when nothing was stored
  */
 async function summarizeSectionMain(context, section, force, skipWIAN) {
     const sectionSettings = settings().sections[section];
-    const prompt = sectionSettings.prompt;
+    const label = defaultSectionLabels[section] || section;
 
-    if (!prompt) {
+    if (!sectionSettings.prompt) {
         console.debug(`Summarization prompt for section "${section}" is empty. Skipping.`);
         return;
     }
 
-    console.log(`Sending summary prompt for section: ${section}`);
-    let summary = '';
+    // The profile builder sends its own messages, so macros must be resolved here; the other
+    // builders hand the prompt to core, which resolves them. Substitution happens before the stored
+    // summary is spliced in, so braces inside the summary are never touched.
+    const substitute = (text) => {
+        const ctx = getContext();
+        return isProfileBuilder() && typeof ctx.substituteParams === 'function' ? String(ctx.substituteParams(text)) : text;
+    };
+
+    const original = getLatestMemoryFromChat(context.chat)[section] || '';
+    const patchPrompt = settings().patchPrompt || defaultPatchPrompt;
+    const usePatch = Boolean(settings().patchMode && original.trim() && patchPrompt);
+    const instruction = usePatch
+        ? composePatchInstruction(substitute(sectionSettings.prompt), substitute(patchPrompt), original)
+        : substitute(sectionSettings.prompt);
+
+    console.log(`Sending summary prompt for section: ${section}${usePatch ? ' (patch mode)' : ''}`);
+    let proposal;
     let index = null;
+    let locked = false;
 
-    if (prompt_builders.DEFAULT === settings().prompt_builder) {
-        try {
-            inApiCall = true;
-            const params = {
-                quietPrompt: prompt,
-                skipWIAN: skipWIAN,
-                responseLength: settings().overrideResponseLength,
-            };
-            summary = await generateQuietPrompt(params);
-        } finally {
-            inApiCall = false;
-        }
-    }
-
-    if ([prompt_builders.RAW_BLOCKING, prompt_builders.RAW_NON_BLOCKING].includes(settings().prompt_builder)) {
-        const lock = settings().prompt_builder === prompt_builders.RAW_BLOCKING;
-        try {
-            inApiCall = true;
-            if (lock) {
-                deactivateSendButtons();
+    try {
+        const job = await prepareSummaryJob(context, section, instruction, skipWIAN, !usePatch);
+        if (!job) {
+            if (force) {
+                toastr.info('To try again, remove the latest summary.', `No messages found to summarize (${label})`);
             }
-
-            const { rawPrompt, lastUsedIndex } = await getRawSummaryPrompt(context, prompt, section);
-
-            if (lastUsedIndex === null || lastUsedIndex === -1) {
-                if (force) {
-                    toastr.info('To try again, remove the latest summary.', `No messages found to summarize (${defaultSectionLabels[section]})`);
-                }
-                return null;
-            }
-
-            const params = {
-                prompt: rawPrompt,
-                systemPrompt: prompt,
-                responseLength: settings().overrideResponseLength,
-            };
-            const rawSummary = await generateRaw(params);
-            summary = removeReasoningFromString(rawSummary);
-            index = lastUsedIndex;
-        } finally {
-            inApiCall = false;
-            if (lock) {
-                activateSendButtons();
-            }
-        }
-    }
-
-    if ([prompt_builders.CONNECTION_PROFILE, prompt_builders.CONNECTION_PROFILE_CLASSIC].includes(settings().prompt_builder)) {
-        try {
-            inApiCall = true;
-            const wholeChat = settings().prompt_builder === prompt_builders.CONNECTION_PROFILE_CLASSIC;
-            const result = await summarizeSectionViaProfile(context, section, prompt, wholeChat);
-
-            if (!result) {
-                if (force) {
-                    toastr.info('To try again, remove the latest summary.', `No messages found to summarize (${defaultSectionLabels[section]})`);
-                }
-                return null;
-            }
-
-            summary = result.summary;
-            index = result.lastUsedIndex;
-        } catch (error) {
-            toastr.error(String(error?.message || error), 'Summary request failed');
-            console.error('Tech-Summarize: connection-profile request failed:', error);
             return null;
-        } finally {
-            inApiCall = false;
         }
-    }
+        index = job.index;
+        if (job.lock) {
+            deactivateSendButtons();
+            locked = true;
+        }
 
-    if (!summary) {
-        console.warn(`Empty summary received for section: ${section}`);
-        return;
+        const response = await job.send([]);
+        if (!response) {
+            console.warn(`Empty summary received for section: ${section}`);
+            return;
+        }
+
+        if (usePatch) {
+            const patch = await negotiatePatch(job, original, response, label);
+            proposal = { ...patch, text: applyEdits(original, patch.edits) };
+        } else {
+            const changed = response.trim() !== original.trim();
+            proposal = {
+                text: response,
+                edits: changed ? [{ type: 'rewrite', start: 0, end: original.length, oldText: original, newText: response, fuzzy: false }] : [],
+                failed: [],
+                errors: [],
+            };
+        }
+    } catch (error) {
+        // A failed profile request skips this section but lets "Summarize All" carry on with the
+        // rest; the other builders share the main connection, so their errors abort the run.
+        if (!isProfileBuilder()) throw error;
+        toastr.error(String(error?.message || error), 'Summary request failed');
+        console.error('Tech-Summarize: connection-profile request failed:', error);
+        return null;
+    } finally {
+        if (locked) activateSendButtons();
     }
 
     if (isContextChanged(context)) {
         return;
     }
 
+    const problems = proposal.failed.length + proposal.errors.length;
+    if (!proposal.edits.length && problems) {
+        // Nothing usable came back. Store nothing, so the same messages are retried next run.
+        toastr.error(`None of the model's edits could be applied (${problems} problem${problems === 1 ? '' : 's'}). The summary was left untouched.`, `Patch failed (${label})`);
+        console.warn('Tech-Summarize: patch failed', proposal.failed, proposal.errors);
+        return null;
+    }
+
+    let finalText = proposal.text;
+    if (settings().reviewChanges && (proposal.edits.length || problems)) {
+        finalText = await reviewProposal(section, original, proposal);
+        if (finalText === null) {
+            toastr.info('The summary was left untouched.', `Changes discarded (${label})`);
+            return null;
+        }
+        if (isContextChanged(context)) {
+            return;
+        }
+    } else if (problems) {
+        toastr.warning(`${problems} of the model's edits could not be applied and were skipped.`, `Partial patch (${label})`);
+        console.warn('Tech-Summarize: partial patch', proposal.failed, proposal.errors);
+    } else if (usePatch && !proposal.edits.length) {
+        toastr.info('The model found nothing to update.', `No changes (${label})`);
+    }
+
+    // The anchor message may be gone if the chat was trimmed while the review was open.
+    if (index !== null && !context.chat[index]) index = null;
+
     // Storing the summary under the section's own key at the window-end index doubles as its
-    // per-section anchor: the next Raw/Profile run resumes after the newest message holding
-    // non-empty content for this section (see getIndexOfLatestChatSummary).
-    setSectionContent(section, summary, true, index);
-    return summary;
+    // per-section anchor: the next Raw/Profile run resumes after the newest message defining this
+    // section (see getIndexOfLatestChatSummary). This runs even when the text is unchanged — the
+    // messages were still read, and without the new anchor they would be re-read forever.
+    setSectionContent(section, finalText, true, index);
+    return finalText;
+}
+
+// --- Review ---
+
+/**
+ * Show the proposed summary as a diff and wait for a decision.
+ *
+ * Each edit gets its own checkbox (edits are resolved against the original text independently, so
+ * any subset applies cleanly); the result box shows what will be stored and can be hand-edited
+ * before applying. Edits the model never managed to make applicable are listed, greyed out.
+ *
+ * Listeners here are bound on the popup's own short-lived DOM, not the settings panel, so the
+ * "bind only in setupListeners()" rule (which exists for the popout clone) doesn't apply.
+ *
+ * @param {string} section Section name
+ * @param {string} original Stored summary
+ * @param {{edits: object[], failed: object[], errors: string[]}} proposal Proposed changes
+ * @returns {Promise<string|null>} Text to store, or null when discarded
+ */
+async function reviewProposal(section, original, proposal) {
+    const label = defaultSectionLabels[section] || section;
+    const edits = proposal.edits;
+    const root = $('<div class="ts_review"></div>');
+    root.append($('<h3></h3>').text(`Review changes: ${label}`));
+
+    const counts = [`${edits.length} edit${edits.length === 1 ? '' : 's'}`];
+    const problems = proposal.failed.length + proposal.errors.length;
+    if (problems) counts.push(`${problems} could not be applied`);
+    root.append($('<div class="ts_review_hint"></div>').text(
+        `${counts.join(' · ')}. Apply stores the result below and marks the summarized messages as done. Discard keeps the current summary, and the same messages are summarized again next time.`));
+
+    const list = $('<div class="ts_review_edits"></div>').appendTo(root);
+    edits.forEach((edit, i) => {
+        const preview = editPreview(original, edit);
+        const kind = edit.type === 'rewrite' ? 'full rewrite' : edit.type === 'append' ? 'append' : `line ${preview.line}`;
+        const card = $('<div class="ts_review_edit"></div>');
+        const head = $('<label class="checkbox_label ts_review_edit_head"></label>');
+        head.append($('<input type="checkbox" class="ts_review_toggle" checked />').attr('data-index', i));
+        head.append($('<span></span>').text(`Edit ${i + 1} · ${kind}${edit.fuzzy ? ' · approximate match' : ''}`));
+        // renderDiffHtml escapes all text itself.
+        card.append(head).append(renderDiffHtml(preview.oldText, preview.newText));
+        list.append(card);
+    });
+
+    proposal.failed.forEach((failure) => {
+        const why = failure.reason === 'not-found' ? 'text not found in the summary'
+            : failure.reason === 'ambiguous' ? `text matches ${failure.count} places`
+                : 'overlaps another edit';
+        const card = $('<div class="ts_review_edit ts_review_failed"></div>');
+        card.append($('<div class="ts_review_edit_head"></div>').text(`Not applied · ${why}`));
+        card.append(renderDiffHtml(failure.edit.search, failure.edit.replace));
+        list.append(card);
+    });
+    proposal.errors.forEach((error) => {
+        list.append($('<div class="ts_review_edit ts_review_failed"></div>')
+            .append($('<div class="ts_review_edit_head"></div>').text(`Not applied · ${error}`)));
+    });
+
+    const resultBox = $('<textarea class="text_pole textarea_compact ts_review_result" rows="8"></textarea>');
+    root.append($('<details class="ts_review_details"></details>')
+        .append('<summary>Result (editable)</summary>')
+        .append(resultBox));
+
+    let result = applyEdits(original, edits);
+    resultBox.val(result);
+    resultBox.on('input', () => { result = String(resultBox.val()); });
+    root.on('input', '.ts_review_toggle', () => {
+        const chosen = edits.filter((_, i) => root.find(`.ts_review_toggle[data-index="${i}"]`).prop('checked'));
+        result = applyEdits(original, chosen);
+        resultBox.val(result);
+    });
+
+    const answer = await callGenericPopup(root, POPUP_TYPE.CONFIRM, '', {
+        okButton: 'Apply',
+        cancelButton: 'Discard',
+        wide: true,
+        large: true,
+        allowVerticalScrolling: true,
+        leftAlign: true,
+    });
+    return answer === POPUP_RESULT.AFFIRMATIVE ? result : null;
 }
 
 /**
  * Get the raw summarization prompt from the chat context.
+ * @param {boolean} includePrevious Prepend the section's previous summary to the prompt
  */
-async function getRawSummaryPrompt(context, prompt, section) {
+async function getRawSummaryPrompt(context, prompt, section, includePrevious = true) {
     function getMemoryString(includeSystem) {
         const delimiter = '\n\n';
         const stringBuilder = [];
@@ -847,7 +1113,8 @@ async function getRawSummaryPrompt(context, prompt, section) {
 
     const chat = context.chat.slice();
     const latestMemory = getLatestMemoryFromChat(chat);
-    const latestSectionSummary = latestMemory[section] || '';
+    // In patch mode the prompt already embeds the stored summary, so it isn't repeated here.
+    const latestSectionSummary = includePrevious ? (latestMemory[section] || '') : '';
     const latestSummaryIndex = getIndexOfLatestChatSummary(chat, section);
     chat.pop();
     const chatBuffer = [];
@@ -1095,10 +1362,12 @@ async function buildSummarySystemPrompt(ctx, context, previousSummary, contextSi
  *    re-summarize the whole chat each run. The summary anchors at the newest message kept.
  *
  * @param {boolean} wholeChat Use the Classic-style whole-chat fill instead of the unsummarized window
+ * @param {boolean} includePrevious Add the "Previous summary" system section (off in patch mode,
+ *   where the instruction already embeds the stored summary)
  */
-async function buildSummaryMessages(ctx, context, section, prompt, conn, wholeChat = false) {
+async function buildSummaryMessages(ctx, context, section, prompt, conn, wholeChat = false, includePrevious = true) {
     const latestMemory = getLatestMemoryFromChat(context.chat);
-    const previousSummary = latestMemory[section] || '';
+    const previousSummary = includePrevious ? (latestMemory[section] || '') : '';
     const authorsNote = settings().SkipWIAN ? null : getAuthorsNote(ctx);
     const system = await buildSummarySystemPrompt(ctx, context, previousSummary, conn.contextSize, authorsNote);
     const instruction = { role: 'user', content: prompt };
@@ -1215,29 +1484,6 @@ async function sendSummaryRequest(ctx, conn, messages) {
     }
 }
 
-/**
- * Summarize a section through the extension's own connection profile.
- * @param {object} context SillyTavern context snapshot
- * @param {string} section Section name
- * @param {string} prompt The section's summarize prompt
- * @param {boolean} wholeChat Classic-style whole-chat fill instead of the unsummarized window
- * @returns {Promise<{summary: string, lastUsedIndex: number}|null>} null when nothing to summarize
- */
-async function summarizeSectionViaProfile(context, section, prompt, wholeChat = false) {
-    const ctx = getContext();
-    const conn = resolveSummaryConnection(ctx);
-    const resolvedPrompt = typeof ctx.substituteParams === 'function' ? String(ctx.substituteParams(prompt)) : prompt;
-    const { messages, lastUsedIndex } = await buildSummaryMessages(ctx, context, section, resolvedPrompt, conn, wholeChat);
-
-    if (lastUsedIndex === null || lastUsedIndex === -1) {
-        return null;
-    }
-
-    const response = await sendSummaryRequest(ctx, conn, messages);
-    const summary = removeReasoningFromString(String(response || ''));
-    return { summary, lastUsedIndex };
-}
-
 // --- Slash command callback ---
 
 async function summarizeCallback(args, text) {
@@ -1340,6 +1586,11 @@ function setupListeners() {
     $('#ts_override_response_length').off('input').on('input', onOverrideResponseLengthInput);
     $('#ts_max_messages_per_request').off('input').on('input', onMaxMessagesPerRequestInput);
     $('#ts_include_wi_scan').off('input').on('input', onIncludeWIScanInput);
+    $('#ts_patch_mode').off('input').on('input', onPatchModeInput);
+    $('#ts_review_changes').off('input').on('input', onReviewChangesInput);
+    $('#ts_patch_max_retries').off('input').on('input', onPatchMaxRetriesInput);
+    $('#ts_patch_prompt').off('input').on('input', onPatchPromptInput);
+    $('#ts_patch_prompt_restore').off('click').on('click', () => $('#ts_patch_prompt').val(defaultPatchPrompt).trigger('input'));
     $('#ts_force_summarize_all').off('click').on('click', () => forceSummarizeChat(false));
     $('#ts_reset_prompts').off('click').on('click', onResetPromptsClick);
     $('#tsSettingsBlockToggle').off('click').on('click', function () {

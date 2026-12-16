@@ -58,6 +58,16 @@
                         <span>No WI/AN</span>
                     </label>
                 </div>
+                <div class="ts_contents_controls">
+                    <label class="checkbox_label" for="ts_patch_mode" title="Instead of rewriting the whole summary, the model sends only the edits (search/replace blocks) and the extension applies them to the stored summary. Edits that don't match are sent back to the model to be fixed. The first summary of a section is always written in full.">
+                        <input id="ts_patch_mode" type="checkbox" />
+                        <span>Patch mode</span>
+                    </label>
+                    <label class="checkbox_label" for="ts_review_changes" title="Show a diff of the proposed summary and wait for your approval before storing it. Works with or without patch mode.">
+                        <input id="ts_review_changes" type="checkbox" />
+                        <span>Review diff before applying</span>
+                    </label>
+                </div>
 
                 <!-- Section: Characters -->
                 <div class="ts_section_block">
@@ -166,6 +176,20 @@
                             <small class="ts_disabled_hint">0 = unlimited</small>
                         </label>
                         <input id="ts_max_messages_per_request" type="range" value="{{defaultSettings.maxMessagesPerRequest}}" min="{{defaultSettings.maxMessagesPerRequestMin}}" max="{{defaultSettings.maxMessagesPerRequestMax}}" step="{{defaultSettings.maxMessagesPerRequestStep}}" />
+                    </div>
+                    <div>
+                        <label for="ts_patch_max_retries" title="When some edits can't be applied (text not found, ambiguous, overlapping), the model is told which ones and asked to fix them. This is how many of those extra turns are allowed.">
+                            <span>[Patch mode] Fix-up turns for failed edits</span>
+                            <small class="ts_disabled_hint">0 = none</small>
+                        </label>
+                        <input id="ts_patch_max_retries" class="text_pole" type="number" min="0" max="5" step="1" value="{{defaultSettings.patchMaxRetries}}" />
+                        <label for="ts_patch_prompt" class="title_restorable">
+                            <span>[Patch mode] Edit format instruction</span>
+                            <div id="ts_patch_prompt_restore" title="Restore default instruction" class="right_menu_button">
+                                <div class="fa-solid fa-clock-rotate-left"></div>
+                            </div>
+                        </label>
+                        <textarea id="ts_patch_prompt" class="text_pole textarea_compact" rows="4" placeholder="Appended after the section prompt and the current summary. Must describe the SEARCH/REPLACE block format."></textarea>
                     </div>
                     <div class="ts_template">
                         <label for="ts_template">Injection Template</label>

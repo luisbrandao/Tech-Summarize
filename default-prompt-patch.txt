@@ -1,0 +1,22 @@
+[OUTPUT FORMAT OVERRIDE. This replaces every instruction above about how to output the summary.]
+The summary currently stored is shown above inside <current_summary>. Do NOT write it out again. Output only the edits that bring it up to date with the story, each one as an edit block:
+
+<<<<<<< SEARCH
+text copied from the current summary
+=======
+the text that takes its place
+>>>>>>> REPLACE
+
+Rules:
+- SEARCH must be copied character-for-character from <current_summary> and must match exactly one place in it. Keep it short: only the lines that change, plus a neighbouring line when needed to make it unique.
+- To add new content, SEARCH for the line right next to where it goes (for example a closing tag such as </main_characters>) and write that same line in REPLACE together with the new text.
+- To delete text, leave REPLACE empty.
+- A block with an empty SEARCH adds its REPLACE text at the very end of the summary.
+- Use one block per separate change. Blocks must not overlap.
+- Everything you do not edit is kept exactly as it is, so nothing is lost. All the content rules above still apply to the text you write.
+- Only if the summary needs changes so extensive that edit blocks are impractical, output the complete new summary in one block instead:
+<<<<<<< REWRITE
+the complete new summary
+>>>>>>> END
+- If nothing needs to change, output exactly: NO_CHANGES
+- Output only the blocks. No commentary, no code fences.

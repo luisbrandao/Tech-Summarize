@@ -31,6 +31,8 @@ These sections can be generated independently, restored from history, and inject
   - Raw (blocking)
   - Raw (non-blocking)
   - Connection profile (non-blocking) — summarize on its own model/connection
+- **Patch mode** — the model sends only the edits instead of rewriting the whole summary
+- **Review diff before applying** — see what changes and accept, pick or discard it
 - Optional toggles and limits:
   - Skip WI/AN input (`No WI/AN`)
   - API response length override
@@ -58,6 +60,39 @@ Disable the build in sumarize!!
    - World & Lore
 4. Expand section settings (gear icon) to edit each section prompt.
 5. Open **Summary Settings** to adjust template, placement, and builder mode.
+
+## Patch Mode and Diff Review
+
+By default the model rewrites a section's whole summary on every run. On a long summary that is
+slow, and details get lost each time the text is copied out again. Two checkboxes change that; they
+work together or on their own, with every prompt builder.
+
+**Patch mode.** The model is shown the stored summary and answers with edit blocks only:
+
+```text
+<<<<<<< SEARCH
+  * role: Owner of the city library.
+=======
+  * role: Former owner of the city library, now on the run.
+>>>>>>> REPLACE
+```
+
+The extension applies the blocks to the stored summary; everything else stays byte-for-byte as it
+was. An empty `REPLACE` deletes, an empty `SEARCH` appends at the end, and the model can still send
+a full replacement (`<<<<<<< REWRITE` … `>>>>>>> END`) or `NO_CHANGES`. A `SEARCH` must match
+exactly one place (differences in whitespace and curly quotes are forgiven). When an edit does not
+match, the model is told which one and why and gets a chance to fix it. The number of those fix-up
+turns and the format instruction itself are under **Summary Settings**. The first summary of a
+section is always written in full, since there is nothing to patch yet.
+
+**Review diff before applying.** Nothing is stored until you approve it. A popup lists each edit as
+a diff with its own checkbox, plus an editable box with the final text.
+
+- **Apply** stores the result and marks the summarized messages as done, even if you unticked every
+  edit.
+- **Discard** keeps the current summary; the same messages are summarized again on the next run.
+
+Without review, edits that could not be applied are skipped with a warning.
 
 ## Slash Command
 

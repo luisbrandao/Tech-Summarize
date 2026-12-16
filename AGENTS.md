@@ -72,20 +72,56 @@ Selected by `settings().prompt_builder` (`prompt_builders` enum in `index.js`):
 - Token budgeting: `contextSize - responseTokens - CONTEXT_SAFETY_MARGIN`, counted with
   `getTokenCountAsync()` plus `PER_MESSAGE_OVERHEAD` per message.
 
+## Patch mode & review
+
+Two optional, independent stages between the model's reply and storage (`summarizeSectionMain()`):
+
+- **Patch mode** (`patchMode`): instead of rewriting the summary, the model returns edit blocks
+  (`<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE`; empty SEARCH = append, empty REPLACE = delete;
+  `<<<<<<< REWRITE` … `>>>>>>> END` = full replacement; `NO_CHANGES`). Only used when the section
+  already has a summary — the first one is always a plain rewrite.
+  - The instruction is `section prompt + <current_summary> + patchPrompt`
+    (`composePatchInstruction()`). The stored summary is embedded there for every builder, and the
+    builders' own "previous summary" slot is switched off (`includePrevious=false`), so the model
+    copies SEARCH text from the exact string the edits are applied to.
+  - `prepareSummaryJob()` reduces every builder to `{ index, lock, send(turns) }`. `send(turns)`
+    re-issues the request with extra chat turns appended; Classic can't take real turns (core builds
+    its prompt), so they are folded into the quiet prompt as a transcript.
+  - `negotiatePatch()` is the multi-turn loop: parse → locate → if any edit failed (not found /
+    ambiguous / overlapping) or the reply was off-format, send the failures back and let the model
+    re-emit only those, up to `patchMaxRetries` turns. Edits resolved in earlier turns are kept.
+  - Edits are resolved to **non-overlapping ranges of the original text**, never applied one after
+    another. That is what makes any subset applicable (per-edit checkboxes in the review) and lets a
+    repair turn add to already-accepted edits. Keep it that way.
+  - Matching is exact first, then tolerant (whitespace runs, typographic quotes/dashes); either way
+    it must hit exactly one place.
+- **Review** (`reviewChanges`): `reviewProposal()` shows the proposal in a core `Popup` — one diff
+  card per edit with a checkbox, failed edits greyed out, and an editable result box. Apply stores
+  the result; Discard stores nothing. Works in rewrite mode too (one "full rewrite" edit).
+- Anchor rule: an accepted result is stored at the window-end index **even when the text did not
+  change** (`NO_CHANGES`, or every edit unticked) — the messages were read, and without the new
+  anchor the incremental builders would re-read them forever. A discarded review or a patch where
+  nothing applied stores nothing, so the same window is retried.
+- `summarizeSectionMain()` returns `null` when it already told the user why nothing was stored and
+  `undefined` for a silent miss; the `force*` callers use that to avoid a second, generic toast.
+
 ## Architecture & conventions
 
-- Single-file extension: all logic in `index.js`; UI in `settings.html` rendered through
+- Logic lives in `index.js`, except the patch engine in `patch.js` (edit parsing, locating,
+  applying, diff rendering). `patch.js` must stay pure — no SillyTavern imports, no DOM — so it can
+  be run with plain `node`. UI is in `settings.html` rendered through
   `renderExtensionTemplateAsync()`; styling in `style.css`. No build step, no dependencies.
 - Settings live at `extension_settings.tech_summarize` (`SETTINGS_KEY`); always go through the
   `settings()` accessor and call `saveSettingsDebounced()` after mutating.
 - `loadSettings()` backfills missing keys from `defaultSettings` and migrates legacy shapes —
   new settings need a default there and (if visible) UI sync in the same function.
 - UI listeners are (re)bound in `setupListeners()` with `.off().on()` because the panel can be
-  popped out (`doPopout()` clones the DOM); never bind listeners anywhere else.
+  popped out (`doPopout()` clones the DOM); never bind settings-panel listeners anywhere else. (The
+  review popup binds its own listeners on its short-lived DOM.)
 - Section IDs follow `ts_section_<thing>_<section>` and are generated in loops over
   `summarySections` — keep new per-section UI in that pattern.
-- Default prompts are plain-text files fetched at init relative to `import.meta.url`
-  (`loadDefaultPrompts()`), so the repo can be renamed/moved without code changes.
+- Default prompts (the three section prompts and `default-prompt-patch.txt`) are plain-text files
+  fetched at init relative to `import.meta.url` (`loadDefaultPrompts()`), so the repo can be renamed/moved without code changes.
 - Guard everything read off `getContext()` — fields differ across SillyTavern versions; prefer
   optional chaining plus a `console.warn` fallback over letting init throw.
 - After an async generation completes, check `isContextChanged(context)` before writing results;
@@ -94,7 +130,9 @@ Selected by `settings().prompt_builder` (`prompt_builders` enum in `index.js`):
 ## Build / test / release
 
 - No build step. Reload via SillyTavern → Extensions → "Reload UI" (or hard-refresh the page).
-- Manual testing only: pick a chat with enough messages, force-summarize a single section, and
+- `patch.js` has no ST dependencies: exercise it with a throwaway `node` script
+  (`import { parseEdits, locateEdits, applyEdits } from './patch.js'`). Everything else is manual.
+- Manual testing: pick a chat with enough messages, force-summarize a single section, and
   verify the result lands both in the textarea and on `chat[idx].extra.memory`.
 - Bump `version` in `manifest.json` on every user-facing change.
 
