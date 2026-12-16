@@ -21,6 +21,7 @@ World-level facts only. This section is strictly limited to:
 - **World Mechanics**: Systems, technologies, classifications, biological rules, and how things function in this world.
 
 **Do NOT include any individual characters** (no names, no personal descriptions, no backstories, no motivations of specific people). If a character is the sole example of a concept, describe the concept/category they belong to instead.
+**Do NOT include things from the glossary (world section)
 
 Example:
 <story_lore>
