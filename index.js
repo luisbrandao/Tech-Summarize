@@ -181,8 +181,11 @@ const defaultSettings = {
     patchPrompt: '',
     // [Compact older days] How many of the most recent days of the events log keep full detail.
     compactKeepDays: 2,
-    // [Compact older days] Word limit for one condensed day.
-    compactMaxWords: 200,
+    // [Compact older days] Size of a condensed day: this percentage of the original's word count,
+    // never below the floor nor above the ceiling.
+    compactRatio: 33,
+    compactFloorWords: 150,
+    compactCeilingWords: 450,
     // [Compact older days] Instruction for condensing one day ('' = shipped default).
     compactPrompt: '',
     // Per-section settings (prompts populated after loadDefaultPrompts)
@@ -261,7 +264,11 @@ function loadSettings() {
     $('#ts_review_changes').prop('checked', settings().reviewChanges);
     $('#ts_patch_max_retries').val(settings().patchMaxRetries);
     $('#ts_compact_keep_days').val(settings().compactKeepDays);
-    $('#ts_compact_max_words').val(settings().compactMaxWords);
+    // Replaced in v1.6.0 by the ratio/floor/ceiling trio; a flat cap starved the busiest days.
+    delete settings().compactMaxWords;
+    $('#ts_compact_ratio').val(settings().compactRatio);
+    $('#ts_compact_floor_words').val(settings().compactFloorWords);
+    $('#ts_compact_ceiling_words').val(settings().compactCeilingWords);
     $('#ts_compact_prompt').val(settings().compactPrompt || defaultCompactPrompt);
     // '' means "use the shipped default", so improvements to default-prompt-patch.txt reach users
     // who never customized it; only a prompt that differs from the default is stored.
@@ -372,8 +379,10 @@ function onCompactKeepDaysInput() {
     saveSettingsDebounced();
 }
 
-function onCompactMaxWordsInput() {
-    settings().compactMaxWords = Math.max(30, Math.floor(Number($(this).val()) || 0));
+function onCompactSizeInput() {
+    settings().compactRatio = Math.max(5, Math.min(90, Math.floor(Number($('#ts_compact_ratio').val()) || 0)));
+    settings().compactFloorWords = Math.max(30, Math.floor(Number($('#ts_compact_floor_words').val()) || 0));
+    settings().compactCeilingWords = Math.max(settings().compactFloorWords, Math.floor(Number($('#ts_compact_ceiling_words').val()) || 0));
     saveSettingsDebounced();
 }
 
@@ -1161,10 +1170,19 @@ async function reviewProposal(section, original, proposal, options = {}) {
 
 // Chat-metadata key holding this extension's per-chat state.
 const METADATA_KEY = 'tech_summarize';
-// A day already within the word limit (plus this slack) is left alone. This is what makes the
-// action safe to repeat: a digest is never condensed a second time, even if the per-chat record of
-// condensed days is missing (renamed heading, copied chat, undo).
-const COMPACT_WORD_SLACK = 1.15;
+// A day is left alone when condensing it would keep more than this share of its words: the saving
+// is too small to justify a lossy rewrite. With the defaults that means days under ~330 words.
+const COMPACT_MIN_SAVING_SHARE = 0.45;
+
+const countWords = (text) => String(text ?? '').split(/\s+/).filter(Boolean).length;
+
+/** Word budget for condensing a day of `words` words: the ratio, clamped to floor and ceiling. */
+function compactTargetWords(words) {
+    const ratio = Math.max(5, Math.min(90, Number(settings().compactRatio) || 33)) / 100;
+    const floor = Math.max(30, Number(settings().compactFloorWords) || 150);
+    const ceiling = Math.max(floor, Number(settings().compactCeilingWords) || 450);
+    return Math.round(Math.max(floor, Math.min(ceiling, words * ratio)));
+}
 // A day counts as already condensed while it is no longer than its digest was, plus this slack
 // (a later correction may add a sentence).
 const COMPACT_GROWTH_SLACK = 1.3;
@@ -1211,7 +1229,11 @@ async function sendStandaloneRequest(text) {
  * The result always goes through the review popup (one checkbox per day) because the operation is
  * lossy, whatever the "review" setting says.
  *
- * Days already condensed are recorded per chat (heading -> digest length) and skipped next time.
+ * Days already condensed are recorded per chat and skipped next time. Size cannot tell a digest
+ * from an original (a 450-word digest looks like a 450-word day), so the record is the only thing
+ * that stops a digest being condensed again; it is kept two ways, by heading and digest length
+ * (survives a later correction to the digest) and by a hash of the digest text (survives the model
+ * renaming the heading).
  * The text is stored in place on the section's current anchor message: compacting reads no new
  * chat messages, so it must not move the window. The pre-compaction log is kept in chat metadata
  * (`precompact`) for {@link undoCompact}.
@@ -1226,23 +1248,23 @@ async function compactOlderDays() {
     const state = getChatState();
     const done = state?.compacted && typeof state.compacted === 'object' ? state.compacted : {};
 
-    const maxWords = Math.max(30, Number(settings().compactMaxWords) || 200);
+    const digestHashes = new Set(Array.isArray(state?.digests) ? state.digests : []);
     const targets = days.slice(0, Math.max(0, days.length - keep)).filter((day) => {
-        const words = day.body.split(/\s+/).filter(Boolean).length;
-        if (words <= maxWords * COMPACT_WORD_SLACK) return false;
+        const words = countWords(day.body);
+        if (compactTargetWords(words) > words * COMPACT_MIN_SAVING_SHARE) return false;
+        if (digestHashes.has(hashPrompt(day.body))) return false;
         const digestLength = Number(done[day.heading]) || 0;
         return !(digestLength && day.body.length <= digestLength * COMPACT_GROWTH_SLACK);
     });
 
     if (!targets.length) {
         toastr.info(days.length
-            ? `Nothing to compact: ${days.length} day(s) in the log, the last ${keep} are kept in full and the rest are already within ${maxWords} words.`
+            ? `Nothing to compact: ${days.length} day(s) in the log, the last ${keep} are kept in full and the rest are short or already condensed.`
             : 'No day headings were found in the Events & Plot log.', 'Compact older days');
         return;
     }
 
-    const template = (settings().compactPrompt || defaultCompactPrompt)
-        .replace(/\{\{max_words\}\}/g, String(maxWords));
+    const template = settings().compactPrompt || defaultCompactPrompt;
     const edits = [];
     const errors = [];
     let toast = jQuery();
@@ -1252,13 +1274,16 @@ async function compactOlderDays() {
             toastr.clear(toast);
             toast = toastr.info(`Day ${i + 1} of ${targets.length}: ${day.heading}`, 'Compacting older days', { timeOut: 0, extendedTimeOut: 0 });
             try {
-                const digest = (await sendStandaloneRequest(`${template}\n\n<day heading="${day.heading}">\n${day.body}\n</day>`)).trim();
+                const words = countWords(day.body);
+                // {{max_words}} is the placeholder the first version of the default prompt used.
+                const instruction = template.replace(/\{\{(?:target_words|max_words)\}\}/g, String(compactTargetWords(words)));
+                const digest = (await sendStandaloneRequest(`${instruction}\n\n<day heading="${day.heading}">\n${day.body}\n</day>`)).trim();
                 if (!digest) {
                     errors.push(`${day.heading}: empty reply`);
                 } else if (digest.length >= day.body.length) {
                     errors.push(`${day.heading}: the digest came back longer than the original`);
                 } else {
-                    edits.push({ type: 'replace', start: day.start, end: day.end, oldText: day.body, newText: digest, fuzzy: false, label: `${day.heading} · ${day.body.length} → ${digest.length} chars`, heading: day.heading });
+                    edits.push({ type: 'replace', start: day.start, end: day.end, oldText: day.body, newText: digest, fuzzy: false, label: `${day.heading} · ${words} → ${countWords(digest)} words`, heading: day.heading });
                 }
             } catch (error) {
                 console.error('Tech-Summarize: compact request failed:', error);
@@ -1288,14 +1313,18 @@ async function compactOlderDays() {
     }
 
     if (state) {
-        state.precompact = { body: original, compacted: { ...done }, at: Date.now() };
+        state.precompact = { body: original, compacted: { ...done }, digests: [...digestHashes], at: Date.now() };
         // Record the digest length of every day that ended up condensed in the stored text, so the
         // next run skips it. A day the user unticked still reads as its original and is offered again.
         const after = new Map(splitLogDays(finalText).map((day) => [day.heading, day.body]));
         state.compacted = { ...done };
         for (const edit of edits) {
-            if (after.get(edit.heading) === edit.newText) state.compacted[edit.heading] = edit.newText.length;
+            if (after.get(edit.heading) === edit.newText) {
+                state.compacted[edit.heading] = edit.newText.length;
+                digestHashes.add(hashPrompt(edit.newText));
+            }
         }
+        state.digests = [...digestHashes];
         saveChatState();
     }
 
@@ -1323,6 +1352,7 @@ function undoCompact() {
     // Put the record of condensed days back to what it was before that run, so days condensed by
     // earlier runs stay marked.
     state.compacted = state.precompact.compacted && typeof state.precompact.compacted === 'object' ? state.precompact.compacted : {};
+    state.digests = Array.isArray(state.precompact.digests) ? state.precompact.digests : [];
     delete state.precompact;
     saveChatState();
     toastr.success('The Events & Plot log from before the last compaction was restored.', 'Compact older days');
@@ -1833,7 +1863,7 @@ function setupListeners() {
     $('#ts_patch_prompt').off('input').on('input', onPatchPromptInput);
     $('#ts_patch_prompt_restore').off('click').on('click', () => $('#ts_patch_prompt').val(defaultPatchPrompt).trigger('input'));
     $('#ts_compact_keep_days').off('input').on('input', onCompactKeepDaysInput);
-    $('#ts_compact_max_words').off('input').on('input', onCompactMaxWordsInput);
+    $('#ts_compact_ratio, #ts_compact_floor_words, #ts_compact_ceiling_words').off('input').on('input', onCompactSizeInput);
     $('#ts_compact_prompt').off('input').on('input', onCompactPromptInput);
     $('#ts_compact_prompt_restore').off('click').on('click', () => $('#ts_compact_prompt').val(defaultCompactPrompt).trigger('input'));
     $('#ts_compact_body').off('click').on('click', () => compactOlderDays());

@@ -109,7 +109,9 @@ Two optional, independent stages between the model's reply and storage (`summari
 ## Compact older days (events log)
 
 `compactOlderDays()` (the compress button on Events & Plot) condenses every day of the log except
-the most recent `compactKeepDays` into a digest of at most `compactMaxWords` words.
+the most recent `compactKeepDays` into a digest sized by `compactTargetWords()`: `compactRatio` %
+of the day's words, clamped to `compactFloorWords`..`compactCeilingWords`. (A flat word cap was
+tried first; it cut the busiest day to a ninth and barely touched quiet ones.)
 
 - The model never quotes the old text. `splitLogDays()` (in `patch.js`) splits the log on its day
   headings (a fully bold line or a markdown heading); each old day is sent alone with
@@ -121,10 +123,12 @@ the most recent `compactKeepDays` into a digest of at most `compactMaxWords` wor
   because it is lossy.
 - The result is stored **in place on the section's current anchor** — compaction reads no new chat
   messages, so it must not move the window.
-- Repeating the action must never condense a digest again. Two independent guards: a day already
-  within `compactMaxWords` (plus slack) is skipped, and so is a day recorded as condensed.
+- Repeating the action must never condense a digest again. Size can't tell a digest from an
+  original, so this rests on the per-chat record alone; keep both of its forms.
+- A day is skipped when condensing would keep more than `COMPACT_MIN_SAVING_SHARE` of its words.
 - Per-chat state lives in `chatMetadata.tech_summarize`: `compacted` (heading → digest length; a
-  day is skipped while its body is no longer than that plus slack) and `precompact` (the log before
+  day is skipped while its body is no longer than that plus slack), `digests` (hashes of digest
+  texts, which still match after the model renames a heading) and `precompact` (the log before
   the last compaction, restored by `undoCompact()` from the success toast).
 - The events prompt tells a normal summarize run to leave condensed days condensed.
 
