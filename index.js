@@ -1185,6 +1185,28 @@ function compactTargetWords(words) {
 // (a later correction may add a sentence).
 const COMPACT_GROWTH_SLACK = 1.3;
 
+/**
+ * Whether a day's text is the digest recorded for its heading, allowing for a later correction to
+ * it (so not an exact match; the hash check covers that).
+ *
+ * The record keeps the length of both the digest and the original it replaced, and the text must
+ * be closer to the digest's. Comparing against the digest's length alone was a bug: when a digest
+ * came out about as long as its original, the original itself (pasted back, or brought back with
+ * "restore previous") passed as "already condensed" and could never be compacted again. Records
+ * written before this fix hold a bare number with no original length; they are ignored.
+ *
+ * @param {string} body Current text of the day
+ * @param {{digest: number, original: number}|number|undefined} record Record for the day's heading
+ */
+function looksLikeRecordedDigest(body, record) {
+    if (!record || typeof record !== 'object') return false;
+    const digest = Number(record.digest) || 0;
+    const original = Number(record.original) || 0;
+    if (!digest || !original) return false;
+    return body.length <= digest * COMPACT_GROWTH_SLACK
+        && Math.abs(body.length - digest) < Math.abs(body.length - original);
+}
+
 let compacting = false;
 
 /** This extension's slot in the current chat's metadata, created on demand. Null if unavailable. */
@@ -1255,8 +1277,7 @@ async function compactOlderDays() {
         const words = countWords(day.body);
         if (compactTargetWords(words) > words * COMPACT_MIN_SAVING_SHARE) return false;
         if (digestHashes.has(hashPrompt(day.body))) return false;
-        const digestLength = Number(done[day.heading]) || 0;
-        return !(digestLength && day.body.length <= digestLength * COMPACT_GROWTH_SLACK);
+        return !looksLikeRecordedDigest(day.body, done[day.heading]);
     });
 
     if (!targets.length) {
@@ -1326,7 +1347,7 @@ async function compactOlderDays() {
         state.compacted = { ...done };
         for (const edit of edits) {
             if (after.get(edit.heading) === edit.newText) {
-                state.compacted[edit.heading] = edit.newText.length;
+                state.compacted[edit.heading] = { digest: edit.newText.length, original: edit.oldText.length };
                 digestHashes.add(hashPrompt(edit.newText));
             }
         }
