@@ -129,8 +129,10 @@ the busiest day to a ninth and barely touched quiet ones.)
 - Repeating the action must never condense a digest again. Size can't tell a digest from an
   original, so this rests on the per-chat record alone; keep both of its forms.
 - A day is skipped when condensing would keep more than `COMPACT_MIN_SAVING_SHARE` of its words.
-- Per-chat state lives in `chatMetadata.tech_summarize`: `compacted` (heading → digest length; a
-  day is skipped while its body is no longer than that plus slack), `digests` (hashes of digest
+- Per-chat state lives in `chatMetadata.tech_summarize`: `compacted` (heading → `{ digest, original }` lengths; a
+  day is skipped only while its body is closer in length to the digest than to the original, see
+  `looksLikeRecordedDigest()` — the record must never outvote the text, or a restored original
+  can't be compacted again), `digests` (hashes of digest
   texts, which still match after the model renames a heading) and `precompact` (the log before
   the last compaction, restored by `undoCompact()` from the success toast).
 - The events prompt tells a normal summarize run to leave condensed days condensed.
