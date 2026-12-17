@@ -1206,17 +1206,21 @@ function saveChatState() {
 }
 
 /**
- * One request outside the summarize flow: no chat history, no character card, just `text` as a
- * single user turn. Goes through the summary connection profile when a profile builder is
- * selected, otherwise through the main API.
+ * One request outside the summarize flow: no chat history, no character card, just an instruction
+ * and its input. Goes through the summary connection profile when a profile builder is selected,
+ * otherwise through the main API.
+ *
+ * The instruction travels as the system message and the input as the user turn, so a batch of
+ * requests sharing one instruction starts with an identical prefix that a backend can reuse.
  */
-async function sendStandaloneRequest(text) {
+async function sendStandaloneRequest(instruction, input) {
     if (isProfileBuilder()) {
         const ctx = getContext();
         const conn = resolveSummaryConnection(ctx);
-        return removeReasoningFromString(String(await sendSummaryRequest(ctx, conn, [{ role: 'user', content: text }]) || ''));
+        const messages = [{ role: 'system', content: instruction }, { role: 'user', content: input }];
+        return removeReasoningFromString(String(await sendSummaryRequest(ctx, conn, messages) || ''));
     }
-    return removeReasoningFromString(await generateRaw({ prompt: text, responseLength: settings().overrideResponseLength }));
+    return removeReasoningFromString(await generateRaw({ prompt: input, systemPrompt: instruction, responseLength: settings().overrideResponseLength }));
 }
 
 /**
@@ -1275,9 +1279,13 @@ async function compactOlderDays() {
             toast = toastr.info(`Day ${i + 1} of ${targets.length}: ${day.heading}`, 'Compacting older days', { timeOut: 0, extendedTimeOut: 0 });
             try {
                 const words = countWords(day.body);
-                // {{max_words}} is the placeholder the first version of the default prompt used.
-                const instruction = template.replace(/\{\{(?:target_words|max_words)\}\}/g, String(compactTargetWords(words)));
-                const digest = (await sendStandaloneRequest(`${instruction}\n\n<day heading="${day.heading}">\n${day.body}\n</day>`)).trim();
+                const target = compactTargetWords(words);
+                // The per-day target goes with the day, not in the instruction, so the instruction
+                // is byte-identical across the batch. Custom prompts may still use the placeholders
+                // ({{max_words}} is the name the first default prompt used).
+                const instruction = template.replace(/\{\{(?:target_words|max_words)\}\}/g, String(target));
+                const input = `<day heading="${day.heading}">\n${day.body}\n</day>\n\nTarget length: about ${target} words.`;
+                const digest = (await sendStandaloneRequest(instruction, input)).trim();
                 if (!digest) {
                     errors.push(`${day.heading}: empty reply`);
                 } else if (digest.length >= day.body.length) {

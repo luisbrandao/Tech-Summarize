@@ -117,8 +117,10 @@ tried first; it cut the busiest day to a ninth and barely touched quiet ones.)
   headings (a fully bold line or a markdown heading); each old day is sent alone with
   `default-prompt-compact.txt` and answered with just the digest; the replacement edits are built
   locally from the day ranges. One request per day keeps each reply far below any response limit.
-- Requests go through `sendStandaloneRequest()`: no chat history or character card; the summary
-  connection profile for the profile builders, `generateRaw()` otherwise.
+- Requests go through `sendStandaloneRequest(instruction, input)`: no chat history or character
+  card; the summary connection profile for the profile builders, `generateRaw()` otherwise. The
+  instruction is the system message and must stay identical across the batch (the per-day target
+  length is sent with the day), so backends can reuse the prefix.
 - It always goes through `reviewProposal()` (one checkbox per day), regardless of `reviewChanges`,
   because it is lossy.
 - The result is stored **in place on the section's current anchor** — compaction reads no new chat
