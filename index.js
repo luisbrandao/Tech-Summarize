@@ -1161,8 +1161,10 @@ async function reviewProposal(section, original, proposal, options = {}) {
 
 // Chat-metadata key holding this extension's per-chat state.
 const METADATA_KEY = 'tech_summarize';
-// A day whose log is already this short is not worth a request.
-const COMPACT_MIN_CHARS = 1200;
+// A day already within the word limit (plus this slack) is left alone. This is what makes the
+// action safe to repeat: a digest is never condensed a second time, even if the per-chat record of
+// condensed days is missing (renamed heading, copied chat, undo).
+const COMPACT_WORD_SLACK = 1.15;
 // A day counts as already condensed while it is no longer than its digest was, plus this slack
 // (a later correction may add a sentence).
 const COMPACT_GROWTH_SLACK = 1.3;
@@ -1224,21 +1226,23 @@ async function compactOlderDays() {
     const state = getChatState();
     const done = state?.compacted && typeof state.compacted === 'object' ? state.compacted : {};
 
+    const maxWords = Math.max(30, Number(settings().compactMaxWords) || 200);
     const targets = days.slice(0, Math.max(0, days.length - keep)).filter((day) => {
-        if (day.body.length < COMPACT_MIN_CHARS) return false;
+        const words = day.body.split(/\s+/).filter(Boolean).length;
+        if (words <= maxWords * COMPACT_WORD_SLACK) return false;
         const digestLength = Number(done[day.heading]) || 0;
         return !(digestLength && day.body.length <= digestLength * COMPACT_GROWTH_SLACK);
     });
 
     if (!targets.length) {
         toastr.info(days.length
-            ? `Nothing to compact: ${days.length} day(s) in the log, the last ${keep} are kept in full and the rest are already short.`
+            ? `Nothing to compact: ${days.length} day(s) in the log, the last ${keep} are kept in full and the rest are already within ${maxWords} words.`
             : 'No day headings were found in the Events & Plot log.', 'Compact older days');
         return;
     }
 
     const template = (settings().compactPrompt || defaultCompactPrompt)
-        .replace(/\{\{max_words\}\}/g, String(settings().compactMaxWords || 200));
+        .replace(/\{\{max_words\}\}/g, String(maxWords));
     const edits = [];
     const errors = [];
     let toast = jQuery();
@@ -1284,7 +1288,7 @@ async function compactOlderDays() {
     }
 
     if (state) {
-        state.precompact = { body: original, at: Date.now() };
+        state.precompact = { body: original, compacted: { ...done }, at: Date.now() };
         // Record the digest length of every day that ended up condensed in the stored text, so the
         // next run skips it. A day the user unticked still reads as its original and is offered again.
         const after = new Map(splitLogDays(finalText).map((day) => [day.heading, day.body]));
@@ -1316,8 +1320,10 @@ function undoCompact() {
     const context = getContext();
     const anchor = getIndexOfLatestChatSummary(context.chat, section);
     setSectionContent(section, backup, true, anchor >= 0 ? anchor : null);
+    // Put the record of condensed days back to what it was before that run, so days condensed by
+    // earlier runs stay marked.
+    state.compacted = state.precompact.compacted && typeof state.precompact.compacted === 'object' ? state.precompact.compacted : {};
     delete state.precompact;
-    delete state.compacted;
     saveChatState();
     toastr.success('The Events & Plot log from before the last compaction was restored.', 'Compact older days');
 }

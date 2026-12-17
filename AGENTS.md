@@ -121,6 +121,8 @@ the most recent `compactKeepDays` into a digest of at most `compactMaxWords` wor
   because it is lossy.
 - The result is stored **in place on the section's current anchor** — compaction reads no new chat
   messages, so it must not move the window.
+- Repeating the action must never condense a digest again. Two independent guards: a day already
+  within `compactMaxWords` (plus slack) is skipped, and so is a day recorded as condensed.
 - Per-chat state lives in `chatMetadata.tech_summarize`: `compacted` (heading → digest length; a
   day is skipped while its body is no longer than that plus slack) and `precompact` (the log before
   the last compaction, restored by `undoCompact()` from the success toast).
