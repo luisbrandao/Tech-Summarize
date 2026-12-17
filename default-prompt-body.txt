@@ -12,7 +12,8 @@ A detailed chronological log of events, grouped by day.
 * Record emotional shifts and what caused them.
 * Include physical intimacy (the specific acts), key dialogue lines (jokes, nicknames, confessions, promises), decisions and agreements, and outfit changes.
 * When a scene involves a specific activity, record the specific detail (for example, the type of knot that was used).
-* Use the story's own dates and times when it gives them. If it does not, number the days (Day 1, Day 2).
+* Head each day with the story's own date when it gives one. If it does not, number the days (Day 1, Day 2).
+* Place scenes by part of the day (morning, midday, afternoon, evening, night). Give a clock time only when the story depends on it, such as an appointment or a deadline.
 
 <summary>
 **2022-05-01 (Monday)**
@@ -30,7 +31,8 @@ A detailed chronological log of events, grouped by day.
 The log grows forward. What is already logged stays as it is written.
 - Add the new scenes after the last logged one. If they continue a day that already has a heading, continue under that heading; open a new heading only when the day changes.
 - Do not log a scene twice. If the log already covers the start of a scene, continue from the point where it stops.
-- Never shorten, condense or drop older entries to make room for new ones.
+- Do not shorten, condense or drop older entries yourself to make room for new ones.
+- Older days may already be in a condensed form. Leave them condensed; do not expand them or add detail back.
 - Change an older entry only to correct a mistake or to add a detail the story revealed later, and make that change in the entry itself.
 - Record only what happened in the story. No interpretation, no predictions.
 

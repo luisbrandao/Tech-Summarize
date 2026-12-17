@@ -94,6 +94,21 @@ a diff with its own checkbox, plus an editable box with the final text.
 
 Without review, edits that could not be applied are skipped with a warning.
 
+## Compact Older Days
+
+The Events & Plot log records every scene in detail, so in a long story it becomes the largest part
+of the prompt. The compress button on that section condenses the older days: every day except the
+most recent ones (two by default) is replaced by a short digest that keeps what later scenes can
+depend on, such as decisions, promises, revelations and changes in relationships.
+
+- One request is sent per day, so a long log takes a while the first time. Days already condensed
+  are skipped on later runs.
+- You always review the result first, with one checkbox per day. Untick a day to keep it in full.
+- It is lossy. The log from before the last compaction is kept, and the confirmation toast offers
+  an undo.
+- How many recent days stay in full, the word limit per condensed day and the instruction itself
+  are under **Summary Settings**.
+
 ## Slash Command
 
 `/summarize` supports full chat summarization, section-only summarization, and plain text summarization.

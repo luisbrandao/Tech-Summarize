@@ -106,6 +106,26 @@ Two optional, independent stages between the model's reply and storage (`summari
 - `summarizeSectionMain()` returns `null` when it already told the user why nothing was stored and
   `undefined` for a silent miss; the `force*` callers use that to avoid a second, generic toast.
 
+## Compact older days (events log)
+
+`compactOlderDays()` (the compress button on Events & Plot) condenses every day of the log except
+the most recent `compactKeepDays` into a digest of at most `compactMaxWords` words.
+
+- The model never quotes the old text. `splitLogDays()` (in `patch.js`) splits the log on its day
+  headings (a fully bold line or a markdown heading); each old day is sent alone with
+  `default-prompt-compact.txt` and answered with just the digest; the replacement edits are built
+  locally from the day ranges. One request per day keeps each reply far below any response limit.
+- Requests go through `sendStandaloneRequest()`: no chat history or character card; the summary
+  connection profile for the profile builders, `generateRaw()` otherwise.
+- It always goes through `reviewProposal()` (one checkbox per day), regardless of `reviewChanges`,
+  because it is lossy.
+- The result is stored **in place on the section's current anchor** — compaction reads no new chat
+  messages, so it must not move the window.
+- Per-chat state lives in `chatMetadata.tech_summarize`: `compacted` (heading → digest length; a
+  day is skipped while its body is no longer than that plus slack) and `precompact` (the log before
+  the last compaction, restored by `undoCompact()` from the success toast).
+- The events prompt tells a normal summarize run to leave condensed days condensed.
+
 ## Architecture & conventions
 
 - Logic lives in `index.js`, except the patch engine in `patch.js` (edit parsing, locating,
@@ -121,9 +141,12 @@ Two optional, independent stages between the model's reply and storage (`summari
   review popup binds its own listeners on its short-lived DOM.)
 - Section IDs follow `ts_section_<thing>_<section>` and are generated in loops over
   `summarySections` — keep new per-section UI in that pattern.
-- Default prompts (the three section prompts and `default-prompt-patch.txt`) are plain-text files
+- Default prompts (the three section prompts, `default-prompt-patch.txt` and
+  `default-prompt-compact.txt`) are plain-text files
   fetched at init relative to `import.meta.url` (`loadDefaultPrompts()`), so the repo can be renamed/moved without code changes.
-- A prompt setting (`sections[x].prompt`, `patchPrompt`) is stored only when it differs from the
+- `settings.html` is a Handlebars template: never write literal double braces in it (titles,
+  placeholders); they are rendered away.
+- A prompt setting (`sections[x].prompt`, `patchPrompt`, `compactPrompt`) is stored only when it differs from the
   shipped default; `''` means "use the default" (`getSectionPrompt()`), so edits to the default
   files reach everyone who never customized. Up to v1.4.0 the defaults were copied into settings,
   so `loadSettings()` clears stored prompts whose hash is in `LEGACY_DEFAULT_PROMPT_HASHES`. That

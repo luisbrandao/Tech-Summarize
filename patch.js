@@ -461,3 +461,33 @@ export function editPreview(original, edit) {
         line: original.slice(0, edit.start).split('\n').length,
     };
 }
+
+// --- Events log structure ---
+
+// A day heading is a line that is bold from end to end ("**2022-05-01 (Monday)**") or a markdown
+// heading ("## Day 3").
+const DAY_HEADING = /^[ \t]*(?:\*\*[^*\n]+\*\*|#{1,4}[ \t]+\S.*?)[ \t]*$/gm;
+
+/**
+ * Split an events log into its days. Each day is the text under one heading, up to the next
+ * heading (or a closing tag / the end of the log), with surrounding blank lines left outside the
+ * range so replacing a day's body keeps the log's spacing.
+ * @param {string} text Events log
+ * @returns {{heading: string, start: number, end: number, body: string}[]} `start`/`end` delimit
+ *   the day's body in `text`
+ */
+export function splitLogDays(text) {
+    const source = String(text ?? '');
+    const headings = Array.from(source.matchAll(DAY_HEADING));
+    const closing = source.search(/\n[ \t]*<\/[A-Za-z_][\w-]*>\s*$/);
+    const limit = closing === -1 ? source.length : closing;
+
+    return headings.map((match, i) => {
+        let start = match.index + match[0].length;
+        let end = i + 1 < headings.length ? headings[i + 1].index : limit;
+        if (end < start) end = start;
+        while (start < end && /\s/.test(source[start])) start++;
+        while (end > start && /\s/.test(source[end - 1])) end--;
+        return { heading: match[0].trim().replace(/^\*\*|\*\*$/g, '').replace(/^#+\s*/, ''), start, end, body: source.slice(start, end) };
+    });
+}

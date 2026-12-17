@@ -105,6 +105,9 @@
                             <div id="ts_force_summarize_body" class="menu_button menu_button_icon margin0" title="Summarize Events & Plot now">
                                 <i class="fa-solid fa-database"></i>
                             </div>
+                            <div id="ts_compact_body" class="menu_button menu_button_icon margin0" title="Compact older days: condense every day of the log except the most recent ones into a short digest. One request per day; you review the result before it is stored. Lossy, with one undo.">
+                                <i class="fa-solid fa-compress"></i>
+                            </div>
                             <div id="ts_section_settings_toggle_body" class="menu_button menu_button_icon margin0" title="Section settings">
                                 <i class="fa-solid fa-cog"></i>
                             </div>
@@ -190,6 +193,23 @@
                             </div>
                         </label>
                         <textarea id="ts_patch_prompt" class="text_pole textarea_compact" rows="4" placeholder="Appended after the section prompt and the current summary. Must describe the SEARCH/REPLACE block format."></textarea>
+                    </div>
+                    <div>
+                        <label for="ts_compact_keep_days" title="The compact button on Events & Plot leaves this many of the most recent days in full detail and condenses the days before them.">
+                            <span>[Compact older days] Recent days kept in full</span>
+                        </label>
+                        <input id="ts_compact_keep_days" class="text_pole" type="number" min="0" max="365" step="1" value="{{defaultSettings.compactKeepDays}}" />
+                        <label for="ts_compact_max_words" title="Upper limit for one condensed day. The instruction below refers to it as the max_words placeholder, in double braces.">
+                            <span>[Compact older days] Words per condensed day</span>
+                        </label>
+                        <input id="ts_compact_max_words" class="text_pole" type="number" min="30" max="2000" step="10" value="{{defaultSettings.compactMaxWords}}" />
+                        <label for="ts_compact_prompt" class="title_restorable">
+                            <span>[Compact older days] Instruction</span>
+                            <div id="ts_compact_prompt_restore" title="Restore default instruction" class="right_menu_button">
+                                <div class="fa-solid fa-clock-rotate-left"></div>
+                            </div>
+                        </label>
+                        <textarea id="ts_compact_prompt" class="text_pole textarea_compact" rows="4" placeholder="Instruction for condensing one day. The day's log is appended after it."></textarea>
                     </div>
                     <div class="ts_template">
                         <label for="ts_template">Injection Template</label>

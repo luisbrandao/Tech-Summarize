@@ -28,7 +28,7 @@ import { commonEnumProviders } from '../../../slash-commands/SlashCommandCommonE
 import { removeReasoningFromString } from '../../../reasoning.js';
 import { MacrosParser } from '/scripts/macros.js';
 import { callGenericPopup, POPUP_TYPE, POPUP_RESULT } from '../../../popup.js';
-import { parseEdits, locateEdits, applyEdits, describeFailures, renderDiffHtml, editPreview } from './patch.js';
+import { parseEdits, locateEdits, applyEdits, describeFailures, renderDiffHtml, editPreview, splitLogDays } from './patch.js';
 
 const MODULE_NAME = 'tech_summarize';
 const SETTINGS_KEY = 'tech_summarize';
@@ -81,6 +81,8 @@ const defaultSectionPrompts = {
 
 // Default patch-mode instruction (edit-block format), loaded from default-prompt-patch.txt.
 let defaultPatchPrompt = '';
+// Default "compact older days" instruction for the events log, loaded from default-prompt-compact.txt.
+let defaultCompactPrompt = '';
 
 /**
  * Load default prompts from text files next to this script.
@@ -101,6 +103,7 @@ async function loadDefaultPrompts() {
         defaultSectionPrompts[section] = await fetchPrompt(`default-prompt-${section}.txt`);
     }
     defaultPatchPrompt = await fetchPrompt('default-prompt-patch.txt');
+    defaultCompactPrompt = await fetchPrompt('default-prompt-compact.txt');
 }
 
 /**
@@ -176,6 +179,12 @@ const defaultSettings = {
     patchMaxRetries: 2,
     // [Patch mode] Edit-format instruction appended to the section prompt (default loaded from file).
     patchPrompt: '',
+    // [Compact older days] How many of the most recent days of the events log keep full detail.
+    compactKeepDays: 2,
+    // [Compact older days] Word limit for one condensed day.
+    compactMaxWords: 200,
+    // [Compact older days] Instruction for condensing one day ('' = shipped default).
+    compactPrompt: '',
     // Per-section settings (prompts populated after loadDefaultPrompts)
     sections: {
         characters: { prompt: '', content: '' },
@@ -251,6 +260,9 @@ function loadSettings() {
     $('#ts_patch_mode').prop('checked', settings().patchMode);
     $('#ts_review_changes').prop('checked', settings().reviewChanges);
     $('#ts_patch_max_retries').val(settings().patchMaxRetries);
+    $('#ts_compact_keep_days').val(settings().compactKeepDays);
+    $('#ts_compact_max_words').val(settings().compactMaxWords);
+    $('#ts_compact_prompt').val(settings().compactPrompt || defaultCompactPrompt);
     // '' means "use the shipped default", so improvements to default-prompt-patch.txt reach users
     // who never customized it; only a prompt that differs from the default is stored.
     $('#ts_patch_prompt').val(settings().patchPrompt || defaultPatchPrompt);
@@ -352,6 +364,22 @@ function onReviewChangesInput() {
 
 function onPatchMaxRetriesInput() {
     settings().patchMaxRetries = Math.max(0, Math.min(5, Math.floor(Number($(this).val()) || 0)));
+    saveSettingsDebounced();
+}
+
+function onCompactKeepDaysInput() {
+    settings().compactKeepDays = Math.max(0, Math.floor(Number($(this).val()) || 0));
+    saveSettingsDebounced();
+}
+
+function onCompactMaxWordsInput() {
+    settings().compactMaxWords = Math.max(30, Math.floor(Number($(this).val()) || 0));
+    saveSettingsDebounced();
+}
+
+function onCompactPromptInput() {
+    const value = String($(this).val());
+    settings().compactPrompt = value.trim() === defaultCompactPrompt ? '' : value;
     saveSettingsDebounced();
 }
 
@@ -458,7 +486,8 @@ function onResetPromptsClick() {
     }
     $('#ts_template').val(defaultTemplate).trigger('input');
     $('#ts_patch_prompt').val(defaultPatchPrompt).trigger('input');
-    toastr.success('Section prompts, patch instruction and injection template restored to defaults.', 'Tech-Summarize');
+    $('#ts_compact_prompt').val(defaultCompactPrompt).trigger('input');
+    toastr.success('Section prompts, patch and compact instructions and injection template restored to defaults.', 'Tech-Summarize');
 }
 
 // --- Chat memory storage ---
@@ -1059,25 +1088,27 @@ async function summarizeSectionMain(context, section, force, skipWIAN) {
  *
  * @param {string} section Section name
  * @param {string} original Stored summary
- * @param {{edits: object[], failed: object[], errors: string[]}} proposal Proposed changes
+ * @param {{edits: object[], failed: object[], errors: string[]}} proposal Proposed changes. An edit
+ *   may carry a `label` to show instead of its line number.
+ * @param {{title?: string, hint?: string}} options Popup wording, for callers other than a summarize run
  * @returns {Promise<string|null>} Text to store, or null when discarded
  */
-async function reviewProposal(section, original, proposal) {
+async function reviewProposal(section, original, proposal, options = {}) {
     const label = defaultSectionLabels[section] || section;
     const edits = proposal.edits;
     const root = $('<div class="ts_review"></div>');
-    root.append($('<h3></h3>').text(`Review changes: ${label}`));
+    root.append($('<h3></h3>').text(options.title || `Review changes: ${label}`));
 
     const counts = [`${edits.length} edit${edits.length === 1 ? '' : 's'}`];
     const problems = proposal.failed.length + proposal.errors.length;
     if (problems) counts.push(`${problems} could not be applied`);
     root.append($('<div class="ts_review_hint"></div>').text(
-        `${counts.join(' · ')}. Apply stores the result below and marks the summarized messages as done. Discard keeps the current summary, and the same messages are summarized again next time.`));
+        `${counts.join(' · ')}. ${options.hint || 'Apply stores the result below and marks the summarized messages as done. Discard keeps the current summary, and the same messages are summarized again next time.'}`));
 
     const list = $('<div class="ts_review_edits"></div>').appendTo(root);
     edits.forEach((edit, i) => {
         const preview = editPreview(original, edit);
-        const kind = edit.type === 'rewrite' ? 'full rewrite' : edit.type === 'append' ? 'append' : `line ${preview.line}`;
+        const kind = edit.label || (edit.type === 'rewrite' ? 'full rewrite' : edit.type === 'append' ? 'append' : `line ${preview.line}`);
         const card = $('<div class="ts_review_edit"></div>');
         const head = $('<label class="checkbox_label ts_review_edit_head"></label>');
         head.append($('<input type="checkbox" class="ts_review_toggle" checked />').attr('data-index', i));
@@ -1124,6 +1155,171 @@ async function reviewProposal(section, original, proposal) {
         leftAlign: true,
     });
     return answer === POPUP_RESULT.AFFIRMATIVE ? result : null;
+}
+
+// --- Compact older days (events log) ---
+
+// Chat-metadata key holding this extension's per-chat state.
+const METADATA_KEY = 'tech_summarize';
+// A day whose log is already this short is not worth a request.
+const COMPACT_MIN_CHARS = 1200;
+// A day counts as already condensed while it is no longer than its digest was, plus this slack
+// (a later correction may add a sentence).
+const COMPACT_GROWTH_SLACK = 1.3;
+
+let compacting = false;
+
+/** This extension's slot in the current chat's metadata, created on demand. Null if unavailable. */
+function getChatState() {
+    const metadata = getContext()?.chatMetadata;
+    if (!metadata || typeof metadata !== 'object') return null;
+    if (!metadata[METADATA_KEY] || typeof metadata[METADATA_KEY] !== 'object') metadata[METADATA_KEY] = {};
+    return metadata[METADATA_KEY];
+}
+
+function saveChatState() {
+    try {
+        getContext()?.saveMetadataDebounced?.();
+    } catch (error) {
+        console.warn('Tech-Summarize: failed to save chat metadata:', error);
+    }
+}
+
+/**
+ * One request outside the summarize flow: no chat history, no character card, just `text` as a
+ * single user turn. Goes through the summary connection profile when a profile builder is
+ * selected, otherwise through the main API.
+ */
+async function sendStandaloneRequest(text) {
+    if (isProfileBuilder()) {
+        const ctx = getContext();
+        const conn = resolveSummaryConnection(ctx);
+        return removeReasoningFromString(String(await sendSummaryRequest(ctx, conn, [{ role: 'user', content: text }]) || ''));
+    }
+    return removeReasoningFromString(await generateRaw({ prompt: text, responseLength: settings().overrideResponseLength }));
+}
+
+/**
+ * Condense the older days of the Events & Plot log, keeping the most recent `compactKeepDays` in
+ * full detail.
+ *
+ * The model never has to quote the old text: the log is split on its day headings here, each old
+ * day is sent on its own and answered with just its digest, and the replacement ranges are built
+ * locally. That keeps every request small and removes the SEARCH-matching failure mode entirely.
+ * The result always goes through the review popup (one checkbox per day) because the operation is
+ * lossy, whatever the "review" setting says.
+ *
+ * Days already condensed are recorded per chat (heading -> digest length) and skipped next time.
+ * The text is stored in place on the section's current anchor message: compacting reads no new
+ * chat messages, so it must not move the window. The pre-compaction log is kept in chat metadata
+ * (`precompact`) for {@link undoCompact}.
+ */
+async function compactOlderDays() {
+    if (compacting) return;
+    const section = 'body';
+    const context = getContext();
+    const original = settings().sections[section].content || '';
+    const keep = Math.max(0, Number(settings().compactKeepDays) || 0);
+    const days = splitLogDays(original);
+    const state = getChatState();
+    const done = state?.compacted && typeof state.compacted === 'object' ? state.compacted : {};
+
+    const targets = days.slice(0, Math.max(0, days.length - keep)).filter((day) => {
+        if (day.body.length < COMPACT_MIN_CHARS) return false;
+        const digestLength = Number(done[day.heading]) || 0;
+        return !(digestLength && day.body.length <= digestLength * COMPACT_GROWTH_SLACK);
+    });
+
+    if (!targets.length) {
+        toastr.info(days.length
+            ? `Nothing to compact: ${days.length} day(s) in the log, the last ${keep} are kept in full and the rest are already short.`
+            : 'No day headings were found in the Events & Plot log.', 'Compact older days');
+        return;
+    }
+
+    const template = (settings().compactPrompt || defaultCompactPrompt)
+        .replace(/\{\{max_words\}\}/g, String(settings().compactMaxWords || 200));
+    const edits = [];
+    const errors = [];
+    let toast = jQuery();
+    compacting = true;
+    try {
+        for (const [i, day] of targets.entries()) {
+            toastr.clear(toast);
+            toast = toastr.info(`Day ${i + 1} of ${targets.length}: ${day.heading}`, 'Compacting older days', { timeOut: 0, extendedTimeOut: 0 });
+            try {
+                const digest = (await sendStandaloneRequest(`${template}\n\n<day heading="${day.heading}">\n${day.body}\n</day>`)).trim();
+                if (!digest) {
+                    errors.push(`${day.heading}: empty reply`);
+                } else if (digest.length >= day.body.length) {
+                    errors.push(`${day.heading}: the digest came back longer than the original`);
+                } else {
+                    edits.push({ type: 'replace', start: day.start, end: day.end, oldText: day.body, newText: digest, fuzzy: false, label: `${day.heading} · ${day.body.length} → ${digest.length} chars`, heading: day.heading });
+                }
+            } catch (error) {
+                console.error('Tech-Summarize: compact request failed:', error);
+                errors.push(`${day.heading}: ${error?.message || error}`);
+            }
+            if (isContextChanged(context)) return;
+        }
+    } finally {
+        compacting = false;
+        toastr.clear(toast);
+    }
+
+    if (!edits.length) {
+        toastr.error(errors.join('\n') || 'No digest was produced.', 'Compact older days failed');
+        return;
+    }
+
+    const saved = edits.reduce((sum, edit) => sum + edit.oldText.length - edit.newText.length, 0);
+    const finalText = await reviewProposal(section, original, { edits, failed: [], errors }, {
+        title: 'Compact older days: Events & Plot',
+        hint: `Condensing these days removes about ${saved.toLocaleString()} of ${original.length.toLocaleString()} characters. This is lossy: untick any day you want to keep in full. Apply replaces the log; the previous version is kept for one undo.`,
+    });
+    if (finalText === null || isContextChanged(context)) return;
+    if ((settings().sections[section].content || '') !== original) {
+        toastr.warning('The Events & Plot summary changed while the review was open. Nothing was applied; run it again.', 'Compact older days');
+        return;
+    }
+
+    if (state) {
+        state.precompact = { body: original, at: Date.now() };
+        // Record the digest length of every day that ended up condensed in the stored text, so the
+        // next run skips it. A day the user unticked still reads as its original and is offered again.
+        const after = new Map(splitLogDays(finalText).map((day) => [day.heading, day.body]));
+        state.compacted = { ...done };
+        for (const edit of edits) {
+            if (after.get(edit.heading) === edit.newText) state.compacted[edit.heading] = edit.newText.length;
+        }
+        saveChatState();
+    }
+
+    const anchor = getIndexOfLatestChatSummary(context.chat, section);
+    setSectionContent(section, finalText, true, anchor >= 0 ? anchor : null);
+    toastr.success(`${original.length.toLocaleString()} → ${finalText.length.toLocaleString()} characters. Click here to undo.`, 'Older days compacted', {
+        timeOut: 30000,
+        extendedTimeOut: 10000,
+        onclick: undoCompact,
+    });
+}
+
+/** Put back the Events & Plot log saved by the last {@link compactOlderDays} in this chat. */
+function undoCompact() {
+    const section = 'body';
+    const state = getChatState();
+    const backup = state?.precompact?.body;
+    if (typeof backup !== 'string') {
+        toastr.info('There is no compaction to undo in this chat.', 'Compact older days');
+        return;
+    }
+    const context = getContext();
+    const anchor = getIndexOfLatestChatSummary(context.chat, section);
+    setSectionContent(section, backup, true, anchor >= 0 ? anchor : null);
+    delete state.precompact;
+    delete state.compacted;
+    saveChatState();
+    toastr.success('The Events & Plot log from before the last compaction was restored.', 'Compact older days');
 }
 
 /**
@@ -1630,6 +1826,11 @@ function setupListeners() {
     $('#ts_patch_max_retries').off('input').on('input', onPatchMaxRetriesInput);
     $('#ts_patch_prompt').off('input').on('input', onPatchPromptInput);
     $('#ts_patch_prompt_restore').off('click').on('click', () => $('#ts_patch_prompt').val(defaultPatchPrompt).trigger('input'));
+    $('#ts_compact_keep_days').off('input').on('input', onCompactKeepDaysInput);
+    $('#ts_compact_max_words').off('input').on('input', onCompactMaxWordsInput);
+    $('#ts_compact_prompt').off('input').on('input', onCompactPromptInput);
+    $('#ts_compact_prompt_restore').off('click').on('click', () => $('#ts_compact_prompt').val(defaultCompactPrompt).trigger('input'));
+    $('#ts_compact_body').off('click').on('click', () => compactOlderDays());
     $('#ts_force_summarize_all').off('click').on('click', () => forceSummarizeChat(false));
     $('#ts_reset_prompts').off('click').on('click', onResetPromptsClick);
     $('#tsSettingsBlockToggle').off('click').on('click', function () {
