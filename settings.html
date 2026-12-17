@@ -194,11 +194,13 @@
                             <small class="ts_disabled_hint">0 = unlimited</small>
                         </label>
                         <input id="ts_max_messages_per_request" type="range" value="{{defaultSettings.maxMessagesPerRequest}}" min="{{defaultSettings.maxMessagesPerRequestMin}}" max="{{defaultSettings.maxMessagesPerRequestMax}}" step="{{defaultSettings.maxMessagesPerRequestStep}}" />
+                        <div id="ts_overlap_block">
                         <label for="ts_overlap_messages" title="How many already-summarized messages are sent again before the new ones, as context for where the story was. They are marked as already covered, do not move the pointer and do not count toward the max messages above. Raw and incremental Connection profile builders only.">
                             <span>[Raw/Profile] Overlap with previous run</span> (<span id="ts_overlap_messages_value"></span> messages)
                             <small class="ts_disabled_hint">0 = none</small>
                         </label>
                         <input id="ts_overlap_messages" type="range" value="{{defaultSettings.overlapMessages}}" min="{{defaultSettings.overlapMessagesMin}}" max="{{defaultSettings.overlapMessagesMax}}" step="{{defaultSettings.overlapMessagesStep}}" />
+                        </div>
                     </div>
                     <div>
                         <label for="ts_patch_max_retries" title="When some edits can't be applied (text not found, ambiguous, overlapping), the model is told which ones and asked to fix them. This is how many of those extra turns are allowed.">

@@ -453,6 +453,17 @@ function toggleConnectionBlock() {
     const usesProfile = [prompt_builders.CONNECTION_PROFILE, prompt_builders.CONNECTION_PROFILE_CLASSIC]
         .includes(settings().prompt_builder);
     $('#ts_connection_block').toggle(usesProfile);
+    // The pointer only steers the incremental builders. Classic and whole-chat re-read the chat
+    // every run and always store at the newest message, so showing an editable pointer there
+    // would suggest a control that does nothing.
+    $('.ts_section_anchor').toggle(isIncrementalBuilder());
+    $('#ts_overlap_block').toggle(isIncrementalBuilder());
+}
+
+/** True for the builders that summarize only the messages after each section's pointer. */
+function isIncrementalBuilder() {
+    return [prompt_builders.RAW_BLOCKING, prompt_builders.RAW_NON_BLOCKING, prompt_builders.CONNECTION_PROFILE]
+        .includes(settings().prompt_builder);
 }
 
 function onConnectionProfileChange() {
@@ -1068,6 +1079,7 @@ async function summarizeSectionMain(context, section, force, skipWIAN) {
     let proposal;
     let index = null;
     let locked = false;
+    let windowNote = '';
 
     try {
         const job = await prepareSummaryJob(context, section, instruction, skipWIAN, !usePatch);
@@ -1078,6 +1090,14 @@ async function summarizeSectionMain(context, section, force, skipWIAN) {
             return null;
         }
         index = job.index;
+        // Say which messages this run covers: the one thing that is otherwise invisible, and the
+        // first thing to check when the pointer lands somewhere unexpected.
+        const from = getIndexOfLatestChatSummary(context.chat, section) + 1;
+        const stored = index ?? context.chat.length - 2;
+        windowNote = isIncrementalBuilder()
+            ? `Messages #${from} to #${stored} were read; the pointer moves to #${stored}.`
+            : `This builder re-reads the chat on every run and stores the result at the newest message (#${stored}); the pointer is not used.`;
+        console.log(`Tech-Summarize: ${label}: ${windowNote}`);
         if (job.lock) {
             deactivateSendButtons();
             locked = true;
@@ -1126,7 +1146,9 @@ async function summarizeSectionMain(context, section, force, skipWIAN) {
 
     let finalText = proposal.text;
     if (settings().reviewChanges && (proposal.edits.length || problems)) {
-        finalText = await reviewProposal(section, original, proposal);
+        finalText = await reviewProposal(section, original, proposal, {
+            hint: `${windowNote} Apply stores the result below. Discard keeps the current summary and leaves the pointer where it was.`,
+        });
         if (finalText === null) {
             toastr.info('The summary was left untouched.', `Changes discarded (${label})`);
             return null;
