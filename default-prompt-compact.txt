@@ -18,4 +18,4 @@ Drop:
 - Feelings that are only restated, and prices or counts that nothing depends on.
 - Anything that had no consequence after the scene ended.
 
-Write full sentences in the present tense, in plain paragraphs, one per part of the day. Do not write in a clipped, telegraphic style: a reader who never saw the original must follow who did what and why. Aim for the target length stated after the day. Do not write the day heading. Output only the digest, with no commentary.
+Write full sentences in the present tense, in plain paragraphs, one per part of the day. Do not write in a clipped, telegraphic style: a reader who never saw the original must follow who did what and why. Do not write the day heading. Output only the digest, with no commentary.

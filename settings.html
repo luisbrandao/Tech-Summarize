@@ -199,18 +199,6 @@
                             <span>[Compact older days] Recent days kept in full</span>
                         </label>
                         <input id="ts_compact_keep_days" class="text_pole" type="number" min="0" max="365" step="1" value="{{defaultSettings.compactKeepDays}}" />
-                        <label for="ts_compact_ratio" title="A condensed day gets this percentage of the words the original had, so a busy day keeps more than a quiet one. The result is held between the floor and the ceiling below. Days too short to save much are left alone.">
-                            <span>[Compact older days] Condensed size, % of the original</span>
-                        </label>
-                        <input id="ts_compact_ratio" class="text_pole" type="number" min="5" max="90" step="1" value="{{defaultSettings.compactRatio}}" />
-                        <label for="ts_compact_floor_words" title="A condensed day is never asked to be shorter than this.">
-                            <span>[Compact older days] Floor, words per day</span>
-                        </label>
-                        <input id="ts_compact_floor_words" class="text_pole" type="number" min="30" max="2000" step="10" value="{{defaultSettings.compactFloorWords}}" />
-                        <label for="ts_compact_ceiling_words" title="A condensed day is never given more room than this, however long the original.">
-                            <span>[Compact older days] Ceiling, words per day</span>
-                        </label>
-                        <input id="ts_compact_ceiling_words" class="text_pole" type="number" min="30" max="5000" step="10" value="{{defaultSettings.compactCeilingWords}}" />
                         <label for="ts_compact_prompt" class="title_restorable">
                             <span>[Compact older days] Instruction</span>
                             <div id="ts_compact_prompt_restore" title="Restore default instruction" class="right_menu_button">
