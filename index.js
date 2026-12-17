@@ -453,11 +453,13 @@ function toggleConnectionBlock() {
     const usesProfile = [prompt_builders.CONNECTION_PROFILE, prompt_builders.CONNECTION_PROFILE_CLASSIC]
         .includes(settings().prompt_builder);
     $('#ts_connection_block').toggle(usesProfile);
-    // The pointer only steers the incremental builders. Classic and whole-chat re-read the chat
-    // every run and always store at the newest message, so showing an editable pointer there
-    // would suggest a control that does nothing.
-    $('.ts_section_anchor').toggle(isIncrementalBuilder());
-    $('#ts_overlap_block').toggle(isIncrementalBuilder());
+    // The pointer and the overlap only steer the incremental builders; Classic and whole-chat
+    // re-read the chat every run and always store at the newest message. The controls stay visible
+    // (hiding them made them look deleted) but are disabled, with a note saying why.
+    const incremental = isIncrementalBuilder();
+    $('.ts_section_anchor input, #ts_overlap_messages').prop('disabled', !incremental);
+    $('.ts_section_anchor, #ts_overlap_block').toggleClass('ts_inactive', !incremental);
+    $('.ts_incremental_only_note').toggle(!incremental);
 }
 
 /** True for the builders that summarize only the messages after each section's pointer. */

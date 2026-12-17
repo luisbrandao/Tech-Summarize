@@ -181,3 +181,11 @@ label[for="ts_skipWIAN"] {
     width: 6em;
     margin: 0;
 }
+
+.ts_inactive {
+    opacity: 0.5;
+}
+
+.ts_incremental_only_note {
+    font-style: italic;
+}

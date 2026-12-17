@@ -89,6 +89,7 @@
                         <small>Summarized up to message #</small>
                         <input id="ts_section_anchor_characters" class="text_pole" type="number" min="0" step="1" />
                         <small>of <span id="ts_section_anchor_max_characters">-</span></small>
+                        <small class="ts_incremental_only_note" style="display:none;">not used by the selected prompt builder</small>
                     </label>
                     <textarea id="ts_section_content_characters" class="text_pole textarea_compact" rows="4" placeholder="Characters summary will appear here..."></textarea>
                     <div id="ts_section_settings_characters" class="ts_section_settings" style="display:none;">
@@ -125,6 +126,7 @@
                         <small>Summarized up to message #</small>
                         <input id="ts_section_anchor_body" class="text_pole" type="number" min="0" step="1" />
                         <small>of <span id="ts_section_anchor_max_body">-</span></small>
+                        <small class="ts_incremental_only_note" style="display:none;">not used by the selected prompt builder</small>
                     </label>
                     <textarea id="ts_section_content_body" class="text_pole textarea_compact" rows="4" placeholder="Events & plot summary will appear here..."></textarea>
                     <div id="ts_section_settings_body" class="ts_section_settings" style="display:none;">
@@ -158,6 +160,7 @@
                         <small>Summarized up to message #</small>
                         <input id="ts_section_anchor_lore" class="text_pole" type="number" min="0" step="1" />
                         <small>of <span id="ts_section_anchor_max_lore">-</span></small>
+                        <small class="ts_incremental_only_note" style="display:none;">not used by the selected prompt builder</small>
                     </label>
                     <textarea id="ts_section_content_lore" class="text_pole textarea_compact" rows="4" placeholder="World & lore summary will appear here..."></textarea>
                     <div id="ts_section_settings_lore" class="ts_section_settings" style="display:none;">
@@ -195,6 +198,7 @@
                         </label>
                         <input id="ts_max_messages_per_request" type="range" value="{{defaultSettings.maxMessagesPerRequest}}" min="{{defaultSettings.maxMessagesPerRequestMin}}" max="{{defaultSettings.maxMessagesPerRequestMax}}" step="{{defaultSettings.maxMessagesPerRequestStep}}" />
                         <div id="ts_overlap_block">
+                        <small class="ts_incremental_only_note" style="display:none;">Overlap is not used by the selected prompt builder. It needs "Raw" or "Connection profile, non-blocking".</small>
                         <label for="ts_overlap_messages" title="How many already-summarized messages are sent again before the new ones, as context for where the story was. They are marked as already covered, do not move the pointer and do not count toward the max messages above. Raw and incremental Connection profile builders only.">
                             <span>[Raw/Profile] Overlap with previous run</span> (<span id="ts_overlap_messages_value"></span> messages)
                             <small class="ts_disabled_hint">0 = none</small>
