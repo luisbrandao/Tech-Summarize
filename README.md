@@ -63,8 +63,8 @@ Disable the build in sumarize!!
 
 ## Patch Mode and Diff Review
 
-By default the model rewrites a section's whole summary on every run. On a long summary that is
-slow, and details get lost each time the text is copied out again. Two checkboxes change that; they
+Rewriting a section's whole summary on every run is slow on a long summary, and details get lost
+each time the text is copied out again. Two checkboxes avoid that. Both are on by default, and they
 work together or on their own, with every prompt builder.
 
 **Patch mode.** The model is shown the stored summary and answers with edit blocks only:

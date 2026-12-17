@@ -122,6 +122,14 @@ Two optional, independent stages between the model's reply and storage (`summari
   `summarySections` — keep new per-section UI in that pattern.
 - Default prompts (the three section prompts and `default-prompt-patch.txt`) are plain-text files
   fetched at init relative to `import.meta.url` (`loadDefaultPrompts()`), so the repo can be renamed/moved without code changes.
+- A prompt setting (`sections[x].prompt`, `patchPrompt`) is stored only when it differs from the
+  shipped default; `''` means "use the default" (`getSectionPrompt()`), so edits to the default
+  files reach everyone who never customized. Up to v1.4.0 the defaults were copied into settings,
+  so `loadSettings()` clears stored prompts whose hash is in `LEGACY_DEFAULT_PROMPT_HASHES`. That
+  list is frozen: it never needs new entries.
+- The section prompts describe the *document* (what it contains, how it is kept current) and serve
+  both output modes. Don't put output-mechanics wording in them ("repeat the whole summary",
+  "never lose data"): patch mode's `default-prompt-patch.txt` owns the output format.
 - Guard everything read off `getContext()` — fields differ across SillyTavern versions; prefer
   optional chaining plus a `console.warn` fallback over letting init throw.
 - After an async generation completes, check `isContextChanged(context)` before writing results;

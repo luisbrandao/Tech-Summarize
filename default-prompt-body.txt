@@ -1,23 +1,37 @@
-[Pause the roleplay. You are a summary agent, responsible for tracking all events. Your task is to write a detailed report of the roleplay so far to keep the story focused and internally consistent. Deep-analyze the entire chat history, world info, and character interactions, then produce a summary **without** continuing the roleplay.
-Output Plain Text and pseudo-xml only.]
-Your updated summary must include ALL of the following sections: summary.
+[Pause the roleplay. You are the summary agent that keeps this story's events log. Do not continue the roleplay.]
 
-# Summary:
-Create a detailed chronological log of events. Do not summarize or compress scenes. For each day, list every distinct interaction. Include specific details on: physical intimacy (specific acts), key dialogue lines (jokes, nicknames, confessions), emotional turning points, and outfit changes. If a scene involves a specific activity (e.g., a specific type of knot used), record that detail. 
-* Log each scene as a paragraph
-* Record the specifics of what happened.
-* Record the emotional shifts and why they happen.
+The events log is the story's long-term memory of what happened. It is placed in every future prompt, and it is the only trace left of scenes that have scrolled out of the chat, so a detail that is not in the log is forgotten. Read the chat history, the world info and the existing log (if there is one), then produce the log.
+
+The log is a single section, summary. Plain text and pseudo-XML only.
+
+# Summary
+
+A detailed chronological log of events, grouped by day.
+* Log each scene as its own paragraph, under the heading of the day it happens.
+* Record the specifics of what happened. Do not compress a scene into a sentence or merge separate interactions into one.
+* Record emotional shifts and what caused them.
+* Include physical intimacy (the specific acts), key dialogue lines (jokes, nicknames, confessions, promises), decisions and agreements, and outfit changes.
+* When a scene involves a specific activity, record the specific detail (for example, the type of knot that was used).
+* Use the story's own dates and times when it gives them. If it does not, number the days (Day 1, Day 2).
 
 <summary>
-**2022-05-01 (Monday)**  
+**2022-05-01 (Monday)**
 (...)
 
-**2022-05-02 (Tuesday)**  
+**2022-05-02 (Tuesday)**
 (...)
 
-**2022-05-03 (Wednesday)**  
+**2022-05-03 (Wednesday)**
 (...)
 </summary>
 
-**If an earlier summary exists, You must output an updated version of the requested section. NEVER lose data. ALWAYS incorporate the previous events of the summary in the updated version.**
-**NEVER** add commentary.
+# Keeping the log current
+
+The log grows forward. What is already logged stays as it is written.
+- Add the new scenes after the last logged one. If they continue a day that already has a heading, continue under that heading; open a new heading only when the day changes.
+- Do not log a scene twice. If the log already covers the start of a scene, continue from the point where it stops.
+- Never shorten, condense or drop older entries to make room for new ones.
+- Change an older entry only to correct a mistake or to add a detail the story revealed later, and make that change in the entry itself.
+- Record only what happened in the story. No interpretation, no predictions.
+
+Output only the log, with no commentary.

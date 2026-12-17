@@ -103,6 +103,38 @@ async function loadDefaultPrompts() {
     defaultPatchPrompt = await fetchPrompt('default-prompt-patch.txt');
 }
 
+/**
+ * A section's summarize prompt: the user's own when they customized it, else the shipped default.
+ * Only prompts that differ from the default are stored, so edits to the default files reach
+ * everyone who never changed them.
+ */
+function getSectionPrompt(section) {
+    return settings().sections?.[section]?.prompt || defaultSectionPrompts[section] || '';
+}
+
+/** cyrb53 string hash of a prompt, normalized the way defaults are loaded (LF, trimmed). */
+function hashPrompt(text) {
+    const str = String(text ?? '').replace(/\r\n?/g, '\n').trim();
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++) {
+        const ch = str.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 2654435761);
+        h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+}
+
+// Hashes of every default prompt shipped up to v1.4.0. Before v1.5.0 the defaults were copied into
+// settings on first load, so an untouched install still holds one of these texts verbatim; matching
+// them exactly is how loadSettings() tells "never customized" from a real user edit.
+const LEGACY_DEFAULT_PROMPT_HASHES = new Set([
+    5286420259261247, 7829263985647822, 4284985498773545, 5510956240556211, 6999547682684433, 4359732269675280,
+    4422885038723963, 5751532996678035, 3371031577254218, 3714617458360309, 6130303459306102,
+]);
+
 const defaultSectionLabels = {
     characters: 'Characters',
     body: 'Events & Plot',
@@ -137,9 +169,9 @@ const defaultSettings = {
     // 0 = auto: use the profile/preset's own context size (falling back to the app's max context).
     connectionContextSize: 0,
     // Patch mode: the model sends edit blocks against the stored summary instead of rewriting it.
-    patchMode: false,
+    patchMode: true,
     // Show a diff of the proposed summary and wait for approval before storing it.
-    reviewChanges: false,
+    reviewChanges: true,
     // [Patch mode] Extra turns spent asking the model to fix edits that could not be applied.
     patchMaxRetries: 2,
     // [Patch mode] Edit-format instruction appended to the section prompt (default loaded from file).
@@ -191,6 +223,10 @@ function loadSettings() {
     }
 
     // Migrate: if old-style prompt/content exist but no sections, migrate
+    if (settings().patchPrompt && LEGACY_DEFAULT_PROMPT_HASHES.has(hashPrompt(settings().patchPrompt))) {
+        settings().patchPrompt = '';
+    }
+
     if (!settings().sections) {
         settings().sections = JSON.parse(JSON.stringify(defaultSettings.sections));
         // If there was old prompt/content, put into body section
@@ -205,8 +241,9 @@ function loadSettings() {
             settings().sections[section] = JSON.parse(JSON.stringify(defaultSettings.sections[section]));
         }
         const sec = settings().sections[section];
-        // Use file-loaded defaults for prompts when empty or undefined
-        if (!sec.prompt) sec.prompt = defaultSectionPrompts[section] || '';
+        // '' means "use the shipped default" (see getSectionPrompt). A stored prompt that is just
+        // an older shipped default is cleared, so it follows the current one.
+        if (!sec.prompt || LEGACY_DEFAULT_PROMPT_HASHES.has(hashPrompt(sec.prompt))) sec.prompt = '';
         if (sec.content === undefined) sec.content = '';
     }
 
@@ -235,7 +272,7 @@ function loadSettings() {
     for (const section of summarySections) {
         const sec = settings().sections[section];
         $(`#ts_section_content_${section}`).val(sec.content);
-        $(`#ts_section_prompt_${section}`).val(sec.prompt);
+        $(`#ts_section_prompt_${section}`).val(getSectionPrompt(section));
     }
 }
 
@@ -403,7 +440,7 @@ function onSectionContentInput(section) {
 
 function onSectionPromptInput(section) {
     const value = $(`#ts_section_prompt_${section}`).val();
-    settings().sections[section].prompt = value;
+    settings().sections[section].prompt = String(value).trim() === defaultSectionPrompts[section] ? '' : value;
     saveSettingsDebounced();
 }
 
@@ -897,10 +934,10 @@ async function negotiatePatch(job, original, firstResponse, label) {
  * @returns {Promise<string|null|undefined>} The stored summary, or a falsy value when nothing was stored
  */
 async function summarizeSectionMain(context, section, force, skipWIAN) {
-    const sectionSettings = settings().sections[section];
     const label = defaultSectionLabels[section] || section;
 
-    if (!sectionSettings.prompt) {
+    const sectionPrompt = getSectionPrompt(section);
+    if (!sectionPrompt) {
         console.debug(`Summarization prompt for section "${section}" is empty. Skipping.`);
         return;
     }
@@ -917,8 +954,8 @@ async function summarizeSectionMain(context, section, force, skipWIAN) {
     const patchPrompt = settings().patchPrompt || defaultPatchPrompt;
     const usePatch = Boolean(settings().patchMode && original.trim() && patchPrompt);
     const instruction = usePatch
-        ? composePatchInstruction(substitute(sectionSettings.prompt), substitute(patchPrompt), original)
-        : substitute(sectionSettings.prompt);
+        ? composePatchInstruction(substitute(sectionPrompt), substitute(patchPrompt), original)
+        : substitute(sectionPrompt);
 
     console.log(`Sending summary prompt for section: ${section}${usePatch ? ' (patch mode)' : ''}`);
     let proposal;
@@ -1501,8 +1538,7 @@ async function summarizeCallback(args, text) {
 
     try {
         // Use body section prompt as default for raw text summarization
-        const sectionSettings = settings().sections.body;
-        const prompt = args.prompt || sectionSettings.prompt;
+        const prompt = args.prompt || getSectionPrompt('body');
         return removeReasoningFromString(await generateRaw({ prompt: text, systemPrompt: prompt, responseLength: settings().overrideResponseLength }));
     } catch (error) {
         toastr.error(String(error), 'Failed to summarize text');
