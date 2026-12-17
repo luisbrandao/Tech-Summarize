@@ -40,7 +40,8 @@ Selected by `settings().prompt_builder` (`prompt_builders` enum in `index.js`):
   message is assembled by `buildSummarySystemPrompt()` as labeled sections: character card,
   player persona, Author's Note (honoring its configured position; in-chat notes are spliced
   into history at depth by `buildSummaryMessages()`), active World Info (dry-run scan via
-  `ctx.getWorldInfoPrompt(chat, maxContext, true)` — never the event-emitting variant), and the
+  `ctx.getWorldInfoPrompt(chat, maxContext, true)` — never the event-emitting variant; wrapped in
+  `<world_info>` tags, which `default-prompt-lore.txt` refers to by name — keep the two in sync), and the
   section's previous summary. The "No WI/AN" checkbox (`SkipWIAN`) drops both WI and the note.
 - History fill has two modes (`buildSummaryMessages(..., wholeChat)`): the default **incremental**
   mode fills **forward from the first unsummarized message** (oldest first) — summarization consumes

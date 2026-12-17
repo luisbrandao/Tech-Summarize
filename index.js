@@ -1334,7 +1334,7 @@ function getAuthorsNote(ctx) {
  *   ### Character card             (description + personality + scenario)
  *   ### Player character: <name>   (always shown; persona description if present)
  *   ### Author's Note              (when positioned in-prompt; skipped when "No WI/AN" is on)
- *   ### World Info                 (active lorebook entries; skipped when "No WI/AN" is on)
+ *   <world_info>…</world_info>     (active lorebook entries; skipped when "No WI/AN" is on)
  *   ### Previous summary           (this section's latest stored summary, if any)
  * In-chat positioned notes are handled by buildSummaryMessages instead.
  * Macros like {{user}} / {{char}} are resolved via substituteParams.
@@ -1376,7 +1376,9 @@ async function buildSummarySystemPrompt(ctx, context, previousSummary, contextSi
 
     if (!settings().SkipWIAN) {
         const worldInfo = await getActiveWorldInfo(ctx, context, contextSize);
-        if (worldInfo) sections.push(`### World Info\n${worldInfo}`);
+        // Tagged (not a ### heading) so prompts can point at it by name: the lore prompt tells the
+        // model not to repeat what is inside <world_info>.
+        if (worldInfo) sections.push(`<world_info>\n${worldInfo}\n</world_info>`);
     }
 
     const previous = String(previousSummary || '').trim();

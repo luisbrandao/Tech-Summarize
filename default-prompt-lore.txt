@@ -22,7 +22,7 @@ World-level facts only, strictly limited to:
 - **World mechanics**: Systems, technologies, classifications, biological rules, and how things function in this world.
 
 Do NOT include individual characters: no names, no personal descriptions, no backstories, no motivations of specific people. If a character is the only example of a concept, describe the concept or category they belong to instead.
-Do NOT repeat what the world info or its glossary already defines. Record what the story itself established or added.
+Do NOT repeat anything already stated inside <world_info>, if that block is present above. Record only what the story itself established or added.
 
 Example:
 <story_lore>
