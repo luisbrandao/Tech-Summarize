@@ -162,6 +162,11 @@ const defaultSettings = {
     maxMessagesPerRequestMin: 0,
     maxMessagesPerRequestMax: 250,
     maxMessagesPerRequestStep: 1,
+    // [Raw/Profile, incremental] Already-summarized messages re-sent before the new ones as context.
+    overlapMessages: 0,
+    overlapMessagesMin: 0,
+    overlapMessagesMax: 50,
+    overlapMessagesStep: 1,
     prompt_builder: prompt_builders.DEFAULT,
     // [Connection profile builder] Independent connection for summarization, so it can run on a
     // different model than the main reply. "current" = SillyTavern's active connection profile.
@@ -281,6 +286,7 @@ function loadSettings() {
     $(`input[name="ts_prompt_builder"][value="${settings().prompt_builder}"]`).prop('checked', true).trigger('input');
     $('#ts_override_response_length').val(settings().overrideResponseLength).trigger('input');
     $('#ts_max_messages_per_request').val(settings().maxMessagesPerRequest).trigger('input');
+    $('#ts_overlap_messages').val(settings().overlapMessages).trigger('input');
     $('#ts_include_wi_scan').prop('checked', settings().scan).trigger('input');
     populateConnectionProfiles();
     populateCompletionPresets();
@@ -293,6 +299,7 @@ function loadSettings() {
         $(`#ts_section_content_${section}`).val(sec.content);
         $(`#ts_section_prompt_${section}`).val(getSectionPrompt(section));
     }
+    refreshSectionAnchors();
 }
 
 // --- Global event handlers ---
@@ -394,6 +401,12 @@ function onCompactPromptInput() {
 function onPatchPromptInput() {
     const value = String($(this).val());
     settings().patchPrompt = value.trim() === defaultPatchPrompt ? '' : value;
+    saveSettingsDebounced();
+}
+
+function onOverlapMessagesInput() {
+    settings().overlapMessages = Number($(this).val());
+    $('#ts_overlap_messages_value').text(settings().overlapMessages);
     saveSettingsDebounced();
 }
 
@@ -610,6 +623,62 @@ function onChatChanged() {
     const context = getContext();
     const latestMemory = getLatestMemoryFromChat(context.chat);
     setSectionContents(latestMemory, false);
+    refreshSectionAnchors();
+}
+
+// --- Summarized-up-to pointer ---
+
+/**
+ * Show, per section, the index of the message it is summarized up to (its anchor) and the highest
+ * index the pointer can take. Purely a view of {@link getIndexOfLatestChatSummary}: there is no
+ * stored pointer to keep in sync.
+ */
+function refreshSectionAnchors() {
+    const chat = getContext().chat || [];
+    const last = chat.length - 2;
+    for (const section of summarySections) {
+        const anchor = getIndexOfLatestChatSummary(chat, section);
+        $(`#ts_section_anchor_${section}`).val(anchor >= 0 ? anchor : '').attr('max', Math.max(0, last));
+        $(`#ts_section_anchor_max_${section}`).text(last >= 0 ? last : '-');
+    }
+}
+
+/**
+ * Move a section's "summarized up to" pointer to another message.
+ *
+ * The pointer is not a number stored somewhere: it is whichever message most recently defines the
+ * section's key (see the per-section windowing notes). Moving it therefore means storing the
+ * current content on the target message and removing the section's key from every later message,
+ * so the target becomes the newest one defining it. Going back drops the copies of this section
+ * kept on those later messages (they were "restore previous" history); other sections on the same
+ * messages are untouched.
+ *
+ * @param {string} section Section name
+ * @param {string|number} value Requested message index
+ */
+function onSectionAnchorChange(section, value) {
+    const chat = getContext().chat || [];
+    const last = chat.length - 2;
+    const requested = Math.floor(Number(value));
+    if (last < 0 || value === '' || !Number.isFinite(requested)) {
+        refreshSectionAnchors();
+        return;
+    }
+
+    const target = Math.max(0, Math.min(last, requested));
+    for (let i = target + 1; i < chat.length; i++) {
+        const memory = chat[i]?.extra?.memory;
+        if (typeof memory === 'string') {
+            // Legacy whole-chat summary: it only ever stood for the body section.
+            if (section === 'body') delete chat[i].extra.memory;
+        } else if (memory && typeof memory === 'object') {
+            delete memory[section];
+        }
+    }
+    saveSectionToMessage(target, section);
+    refreshSectionAnchors();
+    const label = defaultSectionLabels[section] || section;
+    toastr.info(`The next summary of ${label} starts at message #${target + 1}.`, 'Pointer moved');
 }
 
 /**
@@ -714,6 +783,7 @@ function saveSectionToMessage(index = null, section = null) {
         memory.lore = sections.lore.content;
     }
     saveChatDebounced();
+    refreshSectionAnchors();
 }
 
 function reinsertMemory() {
@@ -1385,6 +1455,27 @@ function undoCompact() {
     toastr.success('The Events & Plot log from before the last compaction was restored.', 'Compact older days');
 }
 
+// Separates the overlap (already summarized, re-sent for context) from the new messages.
+const OVERLAP_MARKER = '[The messages above are already covered by the summary and are repeated only as context. The messages below are new.]';
+
+/**
+ * Where an incremental window starts when the overlap is applied: `overlapMessages` real messages
+ * before the first unsummarized one, never before the start of the chat.
+ * @param {Array} chat Chat messages
+ * @param {number} firstNew Index of the first unsummarized message
+ * @returns {number} Index to start filling from (equals `firstNew` when there is no overlap)
+ */
+function getOverlapStart(chat, firstNew) {
+    let remaining = Math.max(0, Number(settings().overlapMessages) || 0);
+    let index = Math.min(firstNew, chat.length);
+    while (remaining > 0 && index > 0) {
+        index--;
+        const message = chat[index];
+        if (message && !message.is_system && message.mes) remaining--;
+    }
+    return Math.min(index, firstNew);
+}
+
 /**
  * Get the raw summarization prompt from the chat context.
  * @param {boolean} includePrevious Prepend the section's previous summary to the prompt
@@ -1419,27 +1510,49 @@ async function getRawSummaryPrompt(context, prompt, section, includePrevious = t
     const PROMPT_SIZE = await getSourceContextSize();
     let latestUsedMessage = null;
 
-    for (let index = latestSummaryIndex + 1; index < chat.length; index++) {
-        const message = chat[index];
+    // The window may start a few messages before the first unsummarized one (the overlap). If the
+    // overlap leaves no room for any new message, fill again without it.
+    const firstNew = latestSummaryIndex + 1;
+    const overlapStart = getOverlapStart(chat, firstNew);
+    for (const start of overlapStart < firstNew ? [overlapStart, firstNew] : [firstNew]) {
+        chatBuffer.length = 0;
+        let newCount = 0;
+        let marked = false;
 
-        if (!message) break;
-        if (message.is_system || !message.mes) continue;
+        for (let index = start; index < chat.length; index++) {
+            const message = chat[index];
 
-        const entry = `${message.name}:\n${message.mes}`;
-        chatBuffer.push(entry);
+            if (!message) break;
+            if (message.is_system || !message.mes) continue;
 
-        const tokens = await countSourceTokens(getMemoryString(true), PADDING);
+            // Only when overlap messages actually precede this first new one.
+            if (index >= firstNew && !marked) {
+                if (chatBuffer.length) chatBuffer.push(OVERLAP_MARKER);
+                marked = true;
+            }
 
-        if (tokens > PROMPT_SIZE) {
-            chatBuffer.pop();
-            break;
+            const entry = `${message.name}:\n${message.mes}`;
+            chatBuffer.push(entry);
+
+            const tokens = await countSourceTokens(getMemoryString(true), PADDING);
+
+            if (tokens > PROMPT_SIZE) {
+                chatBuffer.pop();
+                break;
+            }
+
+            // Overlap messages are context only: they neither move the anchor nor count toward
+            // the per-request limit.
+            if (index < firstNew) continue;
+            latestUsedMessage = message;
+            newCount++;
+
+            if (settings().maxMessagesPerRequest > 0 && newCount >= settings().maxMessagesPerRequest) {
+                break;
+            }
         }
 
-        latestUsedMessage = message;
-
-        if (settings().maxMessagesPerRequest > 0 && chatBuffer.length >= settings().maxMessagesPerRequest) {
-            break;
-        }
+        if (latestUsedMessage) break;
     }
 
     const lastUsedIndex = context.chat.indexOf(latestUsedMessage);
@@ -1712,22 +1825,47 @@ async function buildSummaryMessages(ctx, context, section, prompt, conn, wholeCh
         // the window this one stopped at.
         const latestSummaryIndex = getIndexOfLatestChatSummary(context.chat, section);
         let latestUsedMessage = null;
-        for (let index = latestSummaryIndex + 1; index < chat.length; index++) {
-            const message = chat[index];
-            if (!message) break;
-            if (message.is_system || !message.mes) continue;
+        // The window may start a few messages before the first unsummarized one (the overlap). If
+        // the overlap leaves no room for any new message, fill again without it.
+        const firstNew = latestSummaryIndex + 1;
+        const overlapStart = getOverlapStart(chat, firstNew);
+        const usedBeforeHistory = used;
+        const markerCost = await countSourceTokens(OVERLAP_MARKER) + PER_MESSAGE_OVERHEAD;
+        for (const start of overlapStart < firstNew ? [overlapStart, firstNew] : [firstNew]) {
+            included.length = 0;
+            used = usedBeforeHistory;
+            let newCount = 0;
+            let marked = false;
 
-            const content = `${message.name}:\n${message.mes}`;
-            const cost = await countSourceTokens(content) + PER_MESSAGE_OVERHEAD;
-            if (used + cost > budget) break;
+            for (let index = start; index < chat.length; index++) {
+                const message = chat[index];
+                if (!message) break;
+                if (message.is_system || !message.mes) continue;
 
-            used += cost;
-            included.push({ role: message.is_user ? 'user' : 'assistant', content });
-            latestUsedMessage = message;
+                const content = `${message.name}:\n${message.mes}`;
+                let cost = await countSourceTokens(content) + PER_MESSAGE_OVERHEAD;
+                // Only when overlap messages actually precede this first new one.
+                const needsMarker = index >= firstNew && !marked && included.length > 0;
+                if (needsMarker) cost += markerCost;
+                if (used + cost > budget) break;
 
-            if (settings().maxMessagesPerRequest > 0 && included.length >= settings().maxMessagesPerRequest) {
-                break;
+                if (needsMarker) included.push({ role: 'system', content: OVERLAP_MARKER });
+                if (index >= firstNew) marked = true;
+                used += cost;
+                included.push({ role: message.is_user ? 'user' : 'assistant', content });
+
+                // Overlap messages are context only: they neither move the anchor nor count toward
+                // the per-request limit.
+                if (index < firstNew) continue;
+                latestUsedMessage = message;
+                newCount++;
+
+                if (settings().maxMessagesPerRequest > 0 && newCount >= settings().maxMessagesPerRequest) {
+                    break;
+                }
             }
+
+            if (latestUsedMessage) break;
         }
         lastUsedIndex = context.chat.indexOf(latestUsedMessage);
     }
@@ -1883,6 +2021,7 @@ function setupListeners() {
     $('#ts_connection_context').off('input').on('input', onConnectionContextInput);
     $('#ts_override_response_length').off('input').on('input', onOverrideResponseLengthInput);
     $('#ts_max_messages_per_request').off('input').on('input', onMaxMessagesPerRequestInput);
+    $('#ts_overlap_messages').off('input').on('input', onOverlapMessagesInput);
     $('#ts_include_wi_scan').off('input').on('input', onIncludeWIScanInput);
     $('#ts_patch_mode').off('input').on('input', onPatchModeInput);
     $('#ts_review_changes').off('input').on('input', onReviewChangesInput);
@@ -1906,6 +2045,8 @@ function setupListeners() {
     // Per-section controls
     for (const section of summarySections) {
         $(`#ts_section_content_${section}`).off('input').on('input', () => onSectionContentInput(section));
+        // 'change', not 'input': the pointer moves when the field is committed, not on every keystroke.
+        $(`#ts_section_anchor_${section}`).off('change').on('change', function () { onSectionAnchorChange(section, $(this).val()); });
         $(`#ts_section_prompt_${section}`).off('input').on('input', () => onSectionPromptInput(section));
         $(`#ts_section_prompt_restore_${section}`).off('click').on('click', () => onSectionPromptRestoreClick(section));
         $(`#ts_section_content_restore_${section}`).off('click').on('click', () => onSectionContentRestoreClick(section));
@@ -1953,6 +2094,10 @@ jQuery(async function () {
     // so re-pull (read-only) to keep the injection in sync without a chat switch.
     for (const evt of ['MESSAGE_DELETED', 'MESSAGE_SWIPED']) {
         if (event_types[evt]) eventSource.on(event_types[evt], onChatChanged);
+    }
+    // New messages raise the highest index the pointer can take.
+    for (const evt of ['MESSAGE_SENT', 'MESSAGE_RECEIVED']) {
+        if (event_types[evt]) eventSource.on(event_types[evt], refreshSectionAnchors);
     }
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'summarize',

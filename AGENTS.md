@@ -67,6 +67,15 @@ Selected by `settings().prompt_builder` (`prompt_builders` enum in `index.js`):
   flow through `saveSectionToMessage` and re-anchor only the section they touch, consistently with
   their content. (A save on a one-message chat is skipped — the lone message is the one both readers
   drop, so it can't be read back.)
+- **The pointer is shown and editable, but still not stored.** Each section's "Summarized up to
+  message #" field is a view of `getIndexOfLatestChatSummary()` (`refreshSectionAnchors()`).
+  Editing it (`onSectionAnchorChange()`) stores the section's content on the target message and
+  deletes the section's key from every later message, so the target becomes the newest definer.
+  Do not add a separate pointer field.
+- **Overlap** (`overlapMessages`, incremental Raw/Profile only): the window starts that many real
+  messages before the first unsummarized one (`getOverlapStart()`), followed by `OVERLAP_MARKER`.
+  Overlap messages never move the anchor and never count toward `maxMessagesPerRequest`; if they
+  leave no room for a new message the window is filled again without them.
 - The summarize instruction must end the array as a **user** turn. Chat-completion backends
   always append a generation prompt; a trailing assistant message renders as a completed turn
   and the model emits an end token after ~1 token.

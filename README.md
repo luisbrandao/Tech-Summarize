@@ -37,6 +37,8 @@ These sections can be generated independently, restored from history, and inject
   - Skip WI/AN input (`No WI/AN`)
   - API response length override
   - Raw/Profile mode max messages per request
+  - Raw/Profile mode overlap: re-send the last few summarized messages as context
+- Per-section "Summarized up to message #" pointer, shown and editable
 - Slash command support (`/summarize`)
 - Macros for templates and prompts:
   - `{{summary}}`

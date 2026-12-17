@@ -166,3 +166,18 @@ label[for="ts_skipWIAN"] {
     font-style: italic;
     padding: 2px 0;
 }
+
+/* --- Summarized-up-to pointer --- */
+
+.ts_section_anchor {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin: 0 0 5px !important;
+    opacity: 0.8;
+}
+
+.ts_section_anchor input {
+    width: 6em;
+    margin: 0;
+}

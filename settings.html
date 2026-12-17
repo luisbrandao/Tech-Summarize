@@ -85,6 +85,11 @@
                             </div>
                         </div>
                     </div>
+                    <label class="ts_section_anchor" for="ts_section_anchor_characters" title="The last chat message this section has summarized. With the Raw and incremental Connection profile builders, the next run starts at the message after it. Change the number to move the pointer: lower it to summarize messages again, raise it to skip some. Not used by the Classic and whole-chat builders.">
+                        <small>Summarized up to message #</small>
+                        <input id="ts_section_anchor_characters" class="text_pole" type="number" min="0" step="1" />
+                        <small>of <span id="ts_section_anchor_max_characters">-</span></small>
+                    </label>
                     <textarea id="ts_section_content_characters" class="text_pole textarea_compact" rows="4" placeholder="Characters summary will appear here..."></textarea>
                     <div id="ts_section_settings_characters" class="ts_section_settings" style="display:none;">
                         <label for="ts_section_prompt_characters" class="title_restorable">
@@ -116,6 +121,11 @@
                             </div>                            
                         </div>
                     </div>
+                    <label class="ts_section_anchor" for="ts_section_anchor_body" title="The last chat message this section has summarized. With the Raw and incremental Connection profile builders, the next run starts at the message after it. Change the number to move the pointer: lower it to summarize messages again, raise it to skip some. Not used by the Classic and whole-chat builders.">
+                        <small>Summarized up to message #</small>
+                        <input id="ts_section_anchor_body" class="text_pole" type="number" min="0" step="1" />
+                        <small>of <span id="ts_section_anchor_max_body">-</span></small>
+                    </label>
                     <textarea id="ts_section_content_body" class="text_pole textarea_compact" rows="4" placeholder="Events & plot summary will appear here..."></textarea>
                     <div id="ts_section_settings_body" class="ts_section_settings" style="display:none;">
                         <label for="ts_section_prompt_body" class="title_restorable">
@@ -144,6 +154,11 @@
                             </div>
                         </div>
                     </div>
+                    <label class="ts_section_anchor" for="ts_section_anchor_lore" title="The last chat message this section has summarized. With the Raw and incremental Connection profile builders, the next run starts at the message after it. Change the number to move the pointer: lower it to summarize messages again, raise it to skip some. Not used by the Classic and whole-chat builders.">
+                        <small>Summarized up to message #</small>
+                        <input id="ts_section_anchor_lore" class="text_pole" type="number" min="0" step="1" />
+                        <small>of <span id="ts_section_anchor_max_lore">-</span></small>
+                    </label>
                     <textarea id="ts_section_content_lore" class="text_pole textarea_compact" rows="4" placeholder="World & lore summary will appear here..."></textarea>
                     <div id="ts_section_settings_lore" class="ts_section_settings" style="display:none;">
                         <label for="ts_section_prompt_lore" class="title_restorable">
@@ -179,6 +194,11 @@
                             <small class="ts_disabled_hint">0 = unlimited</small>
                         </label>
                         <input id="ts_max_messages_per_request" type="range" value="{{defaultSettings.maxMessagesPerRequest}}" min="{{defaultSettings.maxMessagesPerRequestMin}}" max="{{defaultSettings.maxMessagesPerRequestMax}}" step="{{defaultSettings.maxMessagesPerRequestStep}}" />
+                        <label for="ts_overlap_messages" title="How many already-summarized messages are sent again before the new ones, as context for where the story was. They are marked as already covered, do not move the pointer and do not count toward the max messages above. Raw and incremental Connection profile builders only.">
+                            <span>[Raw/Profile] Overlap with previous run</span> (<span id="ts_overlap_messages_value"></span> messages)
+                            <small class="ts_disabled_hint">0 = none</small>
+                        </label>
+                        <input id="ts_overlap_messages" type="range" value="{{defaultSettings.overlapMessages}}" min="{{defaultSettings.overlapMessagesMin}}" max="{{defaultSettings.overlapMessagesMax}}" step="{{defaultSettings.overlapMessagesStep}}" />
                     </div>
                     <div>
                         <label for="ts_patch_max_retries" title="When some edits can't be applied (text not found, ambiguous, overlapping), the model is told which ones and asked to fix them. This is how many of those extra turns are allowed.">
