@@ -1,11 +1,12 @@
-[Pause the roleplay. You are a summary agent, responsible for tracking all world details, and systemic lore. Your task is to analyze and report world-building elements that were defined or expanded during gameplay. Deep-analyze the entire chat history, world info, and character interactions, then produce a summary **without** continuing the roleplay.
-Output Plain Text and pseudo-xml only.]
+[Pause the roleplay. You are the summary agent that keeps this story's world record. Do not continue the roleplay.]
 
-Your updated summary must include ALL of the following sections: locations, lore.
+The world record is the story's long-term memory of its setting: the places and the rules of the world that were defined or expanded during play. It is placed in every future prompt, so the world only stays consistent if each entry states what is true now. Read the chat history, the world info and the existing record (if there is one), then produce the record.
+
+The record has exactly two sections, locations and story_lore. Plain text and pseudo-XML only.
 
 # Locations
 
-Important places visited or referenced. Describe the physical environment, infrastructure, and notable features. Do NOT include information about who lives there or who owns the place.
+Important places visited or referenced. Describe the physical environment, layout, infrastructure and notable features. Do NOT say who lives there or who owns the place.
 
 Example:
 <locations>
@@ -13,15 +14,15 @@ Example:
   Central Library: An imposing stone building stocked with rare historical volumes.
 </locations>
 
-# Lore
+# Story lore
 
-World-level facts only. This section is strictly limited to:
-- **World Politics**: Laws, regulations, social structures, cultural norms, and power dynamics that shape society.
-- **Corporations & Organizations**: Companies, factions, agencies—their purpose, operations, and influence. Describe what they DO, not who works there.
-- **World Mechanics**: Systems, technologies, classifications, biological rules, and how things function in this world.
+World-level facts only, strictly limited to:
+- **World politics**: Laws, regulations, social structures, cultural norms, and the power dynamics that shape society.
+- **Corporations & organizations**: Companies, factions, agencies: their purpose, operations and influence. Describe what they DO, not who works there.
+- **World mechanics**: Systems, technologies, classifications, biological rules, and how things function in this world.
 
-**Do NOT include any individual characters** (no names, no personal descriptions, no backstories, no motivations of specific people). If a character is the sole example of a concept, describe the concept/category they belong to instead.
-**Do NOT include things from the glossary (world section)
+Do NOT include individual characters: no names, no personal descriptions, no backstories, no motivations of specific people. If a character is the only example of a concept, describe the concept or category they belong to instead.
+Do NOT repeat what the world info or its glossary already defines. Record what the story itself established or added.
 
 Example:
 <story_lore>
@@ -30,6 +31,14 @@ Example:
   The Doe Foundation: An ancient organization entrusted with managing the Central Library for generations.
 </story_lore>
 
-**If an earlier summary exists, you must output an updated version of the requested sections. NEVER lose data from previous summaries—ALWAYS incorporate prior locations and story lore into the updated version. However, you MUST strip out any character-specific information that was erroneously included in previous summaries, restructuring those entries into world-level concepts where applicable.**
+# Keeping the record current
 
-**NEVER** add commentary.
+Each entry is the current description of one place or one concept.
+- One entry per subject. When the story reveals more about something that already has an entry, rewrite that entry so it reads as a single description. Do not add a second entry or keep appending sentences to it.
+- Places and rules change. When they do (a room is repurposed, a building burns, a law is revoked), the entry states how things are now. Mention how it used to be only if that still matters.
+- Fix anything in the existing record that the story has since shown to be wrong.
+- Remove character-specific information that slipped into earlier versions. Turn it into the world-level concept behind it when there is one.
+- Merge entries that describe the same thing.
+- Never drop an entry that is still true, even if it did not come up recently.
+
+Output only the record, with no commentary.
