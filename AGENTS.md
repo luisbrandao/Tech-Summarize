@@ -109,10 +109,9 @@ Two optional, independent stages between the model's reply and storage (`summari
 ## Compact older days (events log)
 
 `compactOlderDays()` (the compress button on Events & Plot) condenses every day of the log except
-the most recent `compactKeepDays` into a digest. There is deliberately **no size target**: no
-word or paragraph count is sent to the model, none is computed, and the reply's length is not
-checked. Ratio/floor/ceiling budgets were tried and removed — reasoning models fixated on counting,
-and the instruction's keep/drop lists already decide the size. Do not reintroduce them.
+the most recent `compactKeepDays` into a digest sized by `compactTargetWords()`: `compactRatio` %
+of the day's words, clamped to `compactFloorWords`..`compactCeilingWords`. (A flat word cap was
+tried first; it cut the busiest day to a ninth and barely touched quiet ones.)
 
 - The model never quotes the old text. `splitLogDays()` (in `patch.js`) splits the log on its day
   headings (a fully bold line or a markdown heading); each old day is sent alone with
@@ -120,13 +119,15 @@ and the instruction's keep/drop lists already decide the size. Do not reintroduc
   locally from the day ranges. One request per day keeps each reply far below any response limit.
 - Requests go through `sendStandaloneRequest(instruction, input)`: no chat history or character
   card; the summary connection profile for the profile builders, `generateRaw()` otherwise. The
-  instruction is the system message and must stay identical across the batch (nothing per-day goes into it), so backends can reuse the prefix.
+  instruction is the system message and must stay identical across the batch (the per-day target
+  length is sent with the day), so backends can reuse the prefix.
 - It always goes through `reviewProposal()` (one checkbox per day), regardless of `reviewChanges`,
   because it is lossy.
 - The result is stored **in place on the section's current anchor** — compaction reads no new chat
   messages, so it must not move the window.
-- Repeating the action must never condense a digest again. Nothing in the text tells a digest from
-  an original, so this rests on the per-chat record alone; keep both of its forms.
+- Repeating the action must never condense a digest again. Size can't tell a digest from an
+  original, so this rests on the per-chat record alone; keep both of its forms.
+- A day is skipped when condensing would keep more than `COMPACT_MIN_SAVING_SHARE` of its words.
 - Per-chat state lives in `chatMetadata.tech_summarize`: `compacted` (heading → digest length; a
   day is skipped while its body is no longer than that plus slack), `digests` (hashes of digest
   texts, which still match after the model renames a heading) and `precompact` (the log before
