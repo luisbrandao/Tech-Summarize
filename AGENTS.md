@@ -110,8 +110,9 @@ Two optional, independent stages between the model's reply and storage (`summari
 
 `compactOlderDays()` (the compress button on Events & Plot) condenses every day of the log except
 the most recent `compactKeepDays` into a digest sized by `compactTargetWords()`: `compactRatio` %
-of the day's words, clamped to `compactFloorWords`..`compactCeilingWords`. (A flat word cap was
-tried first; it cut the busiest day to a ninth and barely touched quiet ones.)
+of the day's words, never below `compactFloorWords`. There is no ceiling: any upper limit turns
+the percentage back into a flat cap for the busiest days. (A flat word cap was tried first; it cut
+the busiest day to a ninth and barely touched quiet ones.)
 
 - The model never quotes the old text. `splitLogDays()` (in `patch.js`) splits the log on its day
   headings (a fully bold line or a markdown heading); each old day is sent alone with

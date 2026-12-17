@@ -182,10 +182,9 @@ const defaultSettings = {
     // [Compact older days] How many of the most recent days of the events log keep full detail.
     compactKeepDays: 2,
     // [Compact older days] Size of a condensed day: this percentage of the original's word count,
-    // never below the floor nor above the ceiling.
+    // never below the floor. There is no upper limit, so a huge day keeps its share.
     compactRatio: 33,
     compactFloorWords: 150,
-    compactCeilingWords: 450,
     // [Compact older days] Instruction for condensing one day ('' = shipped default).
     compactPrompt: '',
     // Per-section settings (prompts populated after loadDefaultPrompts)
@@ -264,11 +263,12 @@ function loadSettings() {
     $('#ts_review_changes').prop('checked', settings().reviewChanges);
     $('#ts_patch_max_retries').val(settings().patchMaxRetries);
     $('#ts_compact_keep_days').val(settings().compactKeepDays);
-    // Replaced in v1.6.0 by the ratio/floor/ceiling trio; a flat cap starved the busiest days.
+    // Replaced in v1.6.0 by the ratio and floor; a flat cap starved the busiest days.
     delete settings().compactMaxWords;
     $('#ts_compact_ratio').val(settings().compactRatio);
     $('#ts_compact_floor_words').val(settings().compactFloorWords);
-    $('#ts_compact_ceiling_words').val(settings().compactCeilingWords);
+    // The ceiling was removed: it turned the percentage back into a flat cap on the busiest days.
+    delete settings().compactCeilingWords;
     $('#ts_compact_prompt').val(settings().compactPrompt || defaultCompactPrompt);
     // '' means "use the shipped default", so improvements to default-prompt-patch.txt reach users
     // who never customized it; only a prompt that differs from the default is stored.
@@ -382,7 +382,6 @@ function onCompactKeepDaysInput() {
 function onCompactSizeInput() {
     settings().compactRatio = Math.max(5, Math.min(90, Math.floor(Number($('#ts_compact_ratio').val()) || 0)));
     settings().compactFloorWords = Math.max(30, Math.floor(Number($('#ts_compact_floor_words').val()) || 0));
-    settings().compactCeilingWords = Math.max(settings().compactFloorWords, Math.floor(Number($('#ts_compact_ceiling_words').val()) || 0));
     saveSettingsDebounced();
 }
 
@@ -1176,12 +1175,11 @@ const COMPACT_MIN_SAVING_SHARE = 0.45;
 
 const countWords = (text) => String(text ?? '').split(/\s+/).filter(Boolean).length;
 
-/** Word budget for condensing a day of `words` words: the ratio, clamped to floor and ceiling. */
+/** Word budget for condensing a day of `words` words: the ratio, never below the floor. */
 function compactTargetWords(words) {
     const ratio = Math.max(5, Math.min(90, Number(settings().compactRatio) || 33)) / 100;
     const floor = Math.max(30, Number(settings().compactFloorWords) || 150);
-    const ceiling = Math.max(floor, Number(settings().compactCeilingWords) || 450);
-    return Math.round(Math.max(floor, Math.min(ceiling, words * ratio)));
+    return Math.round(Math.max(floor, words * ratio));
 }
 // A day counts as already condensed while it is no longer than its digest was, plus this slack
 // (a later correction may add a sentence).
@@ -1871,7 +1869,7 @@ function setupListeners() {
     $('#ts_patch_prompt').off('input').on('input', onPatchPromptInput);
     $('#ts_patch_prompt_restore').off('click').on('click', () => $('#ts_patch_prompt').val(defaultPatchPrompt).trigger('input'));
     $('#ts_compact_keep_days').off('input').on('input', onCompactKeepDaysInput);
-    $('#ts_compact_ratio, #ts_compact_floor_words, #ts_compact_ceiling_words').off('input').on('input', onCompactSizeInput);
+    $('#ts_compact_ratio, #ts_compact_floor_words').off('input').on('input', onCompactSizeInput);
     $('#ts_compact_prompt').off('input').on('input', onCompactPromptInput);
     $('#ts_compact_prompt_restore').off('click').on('click', () => $('#ts_compact_prompt').val(defaultCompactPrompt).trigger('input'));
     $('#ts_compact_body').off('click').on('click', () => compactOlderDays());

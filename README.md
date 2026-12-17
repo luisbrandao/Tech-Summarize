@@ -106,8 +106,8 @@ depend on, such as decisions, promises, revelations and changes in relationships
 - You always review the result first, with one checkbox per day. Untick a day to keep it in full.
 - It is lossy. The log from before the last compaction is kept, and the confirmation toast offers
   an undo.
-- A condensed day gets about a third of the words the original had, between 150 and 450, so a
-  busy day keeps more than a quiet one. Days too short to save much are left alone.
+- A condensed day gets about a third of the words the original had, and never less than 150, so
+  a busy day keeps more than a quiet one. Days too short to save much are left alone.
 - How many recent days stay in full, the size settings and the instruction itself are under
   **Summary Settings**.
 
